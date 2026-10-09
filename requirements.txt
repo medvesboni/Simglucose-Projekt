@@ -1,0 +1,9 @@
+simglucose==0.2.11
+setuptools<81
+numpy==2.4.6
+pandas==3.0.6
+gymnasium==0.29.1
+fastapi==0.142.2
+uvicorn==0.54.0
+httpx==0.28.1
+pytest==9.1.1
