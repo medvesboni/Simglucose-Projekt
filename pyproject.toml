@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "glucoframe"
+description = "Közös keretrendszer T1D vércukorszabályzók összehasonlításához simglucose-on"
+readme = "README.md"
+requires-python = ">=3.11"
+dynamic = ["version", "dependencies"]
+
+[project.optional-dependencies]
+rl = ["stable-baselines3==2.9.0"]
+
+[tool.setuptools.packages.find]
+include = ["glucoframe*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "glucoframe.__version__"}
+dependencies = {file = ["requirements.txt"]}
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    "ignore::DeprecationWarning:gym.*",
+    "ignore:Using `httpx` with `starlette.testclient`",
+]

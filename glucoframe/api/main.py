@@ -5,9 +5,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
+from glucoframe import __version__
 from glucoframe.core.session import PATIENTS, SimSession
 
-app = FastAPI(title="glucoframe", version="0.1.0")
+app = FastAPI(title="glucoframe", version=__version__)
 SESSIONS: dict[str, SimSession] = {}
 
 

@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# virtuális környezetek
+.venv/
+venv/
+
+# generált adatok és eredmények (újra előállíthatók a CLI-kkel)
+data/
+results/
+*.zip
+
+# RL modellek, logok
+models/
+logs/
+tensorboard/
+
+# szerkesztők, OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# titkok (pl. LLM API-kulcs)
+.env
