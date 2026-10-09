@@ -23,5 +23,6 @@ dependencies = {file = ["requirements.txt"]}
 testpaths = ["tests"]
 filterwarnings = [
     "ignore::DeprecationWarning:gym.*",
+    "ignore:pkg_resources is deprecated",
     "ignore:Using `httpx` with `starlette.testclient`",
 ]

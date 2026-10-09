@@ -16,10 +16,13 @@ class GlucoEnv(gym.Env):
     különben az ügynök egyetlen napot tanulna meg. A sorsolás az env saját
     véletlenszám-generátorából jön: a `seed` (vagy reset(seed=...)) ezt seedeli,
     így egy tanítás egyetlen számból reprodukálható.
+    seed=None (alapértelmezés): véletlen kezdőállapot. Párhuzamos enveknél ez kell,
+    különben mind ugyanazt a napsorozatot játszaná; a reprodukálhatóságot ilyenkor
+    az SB3 adja (PPO(seed=...) vagy make_vec_env(seed=...) envenként más seedet oszt).
     Rögzített nap hibakereséshez: seed_pool=[k].
     """
 
-    def __init__(self, patient="adult#001", seed=0, hours=24,
+    def __init__(self, patient="adult#001", seed=None, hours=24,
                  patients=None, seed_pool=None, **kwargs):
         self.patients = list(patients) if patients else [patient]
         self.seed_pool = [int(s) for s in (TRAIN_SEEDS if seed_pool is None else seed_pool)]
@@ -64,13 +67,18 @@ class GlucoEnv(gym.Env):
         return self.to_vector(obs), reward, terminated, truncated, info
 
 
-def as_policy(model, deterministic=True):
+def as_policy(model, deterministic=True, vec_normalize=None):
     """Betanított SB3-modell -> policy(obs) a közös kiértékelőhöz (evaluate.py).
 
     Így az RL-megoldás ugyanúgy mérhető a tesztkészleten, mint a többi,
     és a GlucoEnv-nek soha nem kell tesztseedet látnia.
+    vec_normalize: ha a tanítás VecNormalize-zal ment, azt is add át, különben
+    a modell normalizálatlan megfigyelést kap, és csendben rosszul teljesít.
     """
     def policy(obs):
-        action, _ = model.predict(GlucoEnv.to_vector(obs), deterministic=deterministic)
+        vec = GlucoEnv.to_vector(obs)
+        if vec_normalize is not None:
+            vec = vec_normalize.normalize_obs(vec)
+        action, _ = model.predict(vec, deterministic=deterministic)
         return GlucoEnv.to_basal(obs["basal_ss"], action)
     return policy
