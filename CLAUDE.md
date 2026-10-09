@@ -2,7 +2,7 @@
 
 Context file for Claude Code. It captures the project's purpose, the current state of the code, the contracts other team members depend on, and the domain facts that are easy to get wrong. Read it fully before changing anything.
 
-State as of **2026-10-09**. The code is a working, tested prototype (not yet a polished release). Code comments are in Hungarian; this file is in English. Respond in whatever language the user writes in.
+State as of **2026-10-09**, framework **v0.1** released. The code is a working, tested prototype (not yet a polished release). Code comments are in Hungarian; this file is in English. Respond in whatever language the user writes in.
 
 ---
 
@@ -66,14 +66,18 @@ glucoframe/
   evaluate.py      # CLI: common evaluator, policy "module:function" on fixed test set
   policies.py      # reference policies: steady (baseline), zero (sanity check)
 tests/
-  test_session.py  # 8 tests: same seed same result, truncation, API roundtrip (+422 on negative basal),
-                   #   unknown patient, meals=[], invalid basal, run_episode hold, client cleanup
+  test_session.py  # 13 tests: core rules, safety, hybrid bolus, IOB, finished-episode guard, API, client, baseline CLI
+  test_gym_env.py  # 6 tests: new day per reset, reproducibility, pools, reserved seeds, gymnasium checker, as_policy
+  test_metrics.py  # 2 tests: metrics on a known series, tir reward
 first_sim.py       # minimal raw-simglucose example (no glucoframe), useful for onboarding
 requirements.txt
 requirements-rl.txt
+pyproject.toml     # pip install -e .  /  pip install -e .[rl]; deps read from requirements.txt
+README.md          # teammate-facing install + usage
+.github/workflows/tests.yml   # pytest on push to main and on PRs
 ```
 
-Not yet present: README.md, .gitignore (`data/`, `results/`, `.venv/`), Dockerfile, git repo/tags.
+Repo: https://github.com/medvesboni/Simglucose-Projekt (private). Released: tag `v0.1`. Not yet present: Dockerfile.
 
 ---
 
@@ -97,6 +101,7 @@ run_episode(session, policy, decision_every=1)             # module-level; used 
 - `meals`: optional list of `(hour_from_start: float, grams: float)` → `CustomScenario` (an empty list means no meals); `None` → `RandomScenario(seed)`.
 - Start time is always `2026-01-01 00:00` (midnight — see §6).
 - `terminated` = simglucose `done` (BG < 10 or > 600 mg/dL). `truncated` = `hours` elapsed.
+- After either, `s.done` is true and `step()` raises `RuntimeError` until `reset()` (API: 409).
 - `info` = `{"bg", "time" (ISO), "safety_triggered"}`.
 
 ### 4.2 Observation dict (same in core, API, client)
@@ -104,7 +109,7 @@ run_episode(session, policy, decision_every=1)             # module-level; used 
 | Key | Unit | Meaning |
 |---|---|---|
 | `cgm_history` | mg/dL, list of 20 floats | last 1 h of CGM (20 × 3 min), oldest first, left-padded with the first value |
-| `iob` | U | insulin on board, linear decay over 240 min (simplified) |
+| `iob` | U | insulin on board (basal + bolus), linear decay over 240 min (simplified). History starts pre-filled with steady basal, so IOB starts at its resting plateau (~2.5 U for adult#001), not 0 |
 | `cho` | g | carbs consumed during the last step (meal announcement signal) |
 | `minute_of_day` | 0–1439 | simulated clock |
 | `basal_ss` | U/min | patient's steady-state basal = `u2ss * BW / 6000` (adult#001 ≈ 0.0211) |
@@ -120,6 +125,8 @@ def policy(obs: dict) -> float:   # returns basal in U/min
 - Action: `Box(-1, 1, (1,))`, mapped as `basal = basal_ss * 3 ** a` → range [basal_ss/3, 3·basal_ss], `a = 0` = steady-state basal.
 - Observation vector (24 floats): `cgm_history/100` (20), `iob`, `cho/10`, `sin(t)`, `cos(t)`.
 - Passes SB3 `check_env`; short PPO run works (~16 ms/step).
+- `GlucoEnv(patient, seed=0, hours=24, patients=None, seed_pool=None, **session_kwargs)`. Every `reset()` draws a day from `seed_pool` (default 0–99) and a patient from `patients` (default `[patient]`) using the env's `np_random`; `seed` / `reset(seed=k)` seed that draw (they do **not** select day k). Fixed day: `seed_pool=[k]`. Reserved seeds in the pool → `ValueError`. `reset()` info = `{"patient", "seed"}`.
+- `as_policy(model)` wraps an SB3 model into `policy(obs)` for `evaluate.py`; `GlucoEnv.to_basal(basal_ss, action)` is the action mapping.
 
 ### 4.5 REST API (`uvicorn glucoframe.api.main:app --port 8000 --workers 1`)
 
@@ -142,7 +149,7 @@ Sessions live in process memory → **single worker only**; unknown id → 404.
 
 ### 4.7 Seeds
 
-- **Test seeds `100, 101, 102` are reserved for `evaluate.py`.** Never train or tune on them.
+- **Test seeds `100, 101, 102` are reserved for `evaluate.py`.** Never train or tune on them. They live in `core.session.RESERVED_SEEDS`; `GlucoEnv` and the `baseline.py` CLI refuse them.
 - Test set: `adult#001…adult#010` × seeds 100–102 × 24 h = 30 simulated days.
 
 ---
@@ -151,8 +158,8 @@ Sessions live in process memory → **single worker only**; unknown id → 404.
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt            # RL: pip install -r requirements-rl.txt
-python -m pytest -q                        # 8 passed, ~6 s
+pip install -e .                           # RL: pip install -e .[rl]   (never install SB3/torch on its own, see §6.1)
+python -m pytest -q                        # 21 passed, ~10 s
 python first_sim.py                        # raw simglucose sanity check
 uvicorn glucoframe.api.main:app --port 8000 --workers 1
 python -m glucoframe.baseline --out data/baseline.csv                       # 10 adults × seeds 0,1,2
@@ -169,6 +176,8 @@ Measured in the prototype environment (Python 3.11, Linux, CPU):
 | Same over HTTP | ~7.2 s |
 | PPO training speed on `GlucoEnv` | ~16 ms/step → 100k steps ≈ 25 min single env |
 | Baseline on full test set (`evaluate.py`, ~3.3 min) | **TIR 94.1%, TBR<70 0.31%, TBR<54 0%, TAR>180 5.6%, CV 17.4%, RI 3.98** |
+| Same baseline with `--no-safety` (measured 2026-10-09) | TIR 94.7%, TBR<70 0.64%, TBR<54 0%, TAR>180 4.65%, CV 18.5%, RI 4.19 |
+| Basal held at 3 × `basal_ss`, adult#001–003, seeds 0–1 | with safety: TBR<70 23%, min BG 39; without: TBR<70 53%, min BG 9.6, episodes terminate early |
 | `adult#001`, seed 1, raw `first_sim.py` | TIR 88.1% |
 | Zero insulin, no bolus, no safety (sanity) | mean BG ≈ 351 mg/dL, TIR ≈ 23% |
 | `--explore` data, adult#001 seed 0 | TIR 97.9%, TBR 2.1% (random basal does move BG) |
@@ -179,7 +188,7 @@ The baseline is strong. Expect all three AI solutions to be worse; that is accep
 
 ## 6. simglucose facts that are easy to get wrong
 
-1. **Install:** simglucose imports `pkg_resources`, which setuptools ≥ 81 removed (84.0 is current) → `ModuleNotFoundError`. Keep `setuptools<81` pinned.
+1. **Install:** simglucose imports `pkg_resources`, which setuptools ≥ 81 removed (84.0 is current) → `ModuleNotFoundError`. Keep `setuptools<81` pinned. Verified trap: `pip install stable-baselines3` on its own upgrades setuptools to 84 and breaks simglucose; install only via `pip install -e .[rl]` or `-r requirements-rl.txt`.
 2. **One `env.step()` = 3 minutes** (Dexcom `sample_time` = 3.0), internally 3 × 1-min ODE steps. One day = 480 steps.
 3. **`Action(basal, bolus)` — both are rates in U/min**, applied for the whole step. A bolus of X units must be passed as `X / sample_time`. Passing units directly gives 3× the dose.
 4. **Pump `max_basal` (Insulet) is 30 U/min**, ~1400× an adult's steady basal (~0.021 U/min). Never expose the raw pump range to a learning agent; scale relative to `basal_ss`.
@@ -212,8 +221,8 @@ The baseline is strong. Expect all three AI solutions to be worse; that is accep
 
 **Bugs / correctness — fix first**
 
-1. **`GlucoEnv.reset()` without a seed replays the same day every episode.** SB3 calls `reset()` without a seed after the first episode, `RandomScenario` reseeds with the same seed → the RL agent trains on one identical day forever. Fix: keep a training seed pool (excluding 100–102) and pick a new seed (and ideally patient) per episode, reproducibly from the env's `np_random`.
-2. **Safety slope uses the last two raw CGM values** (3 min apart) × 30 min → sensor noise is amplified ~10×, may trigger spurious suspends. Measured 2026-10-09 (steady basal, seed 0, adult#001–003): 39 / 19 / 37 of 480 steps suspended, nearly all with true BG still ≥ 80 thirty minutes later. Consider a least-squares slope over the last 4–6 CGM points.
+1. ~~`GlucoEnv.reset()` without a seed replays the same day every episode.~~ Done in v0.1: seed pool, see §4.4.
+2. **Safety layer suspends basal on ~5% of steps under plain steady basal** (≈25 of 480 per day; adult#001–003, seeds 0–1), nearly all with true BG still ≥ 80 thirty minutes later. **This is not sensor noise:** a least-squares slope over 4, 5 or 6 CGM points gave the same count (26.7–27.0 vs 24.7), and requiring two consecutive low forecasts only cut it to 19.2 while worsening protection. The cause is the linear forecast over-extrapolating real post-meal declines. Left unchanged in v0.1 on purpose (cost: ~0.6 pt TIR on the baseline; benefit: see the 3× basal row in §5). Tuning the threshold/horizon is a design choice to discuss, not a bug to fix.
 3. ~~Log records requested basal, not pump-delivered basal.~~ Closed 2026-10-09: measured pump rounding error ≤ 0.011%, and the 5× cap is far below the pump max. Not worth fixing.
 4. ~~API uses private `SimSession._observation()`.~~ Done 2026-10-09: public `observation()`.
 
@@ -221,11 +230,11 @@ Measured on Boni's Windows machine (Python 3.11): ~18.5 ms/step, ~9 s per simula
 
 **Framework features still to do**
 
-5. README (install incl. `setuptools<81`, quickstart, observation table, client + PPO examples), `.gitignore`, git repo + tags v0.1 / v0.2 / v0.3.
-6. Session cleanup: TTL or max-sessions limit in `api/main.py` (memory grows otherwise).
-7. `evaluate.py`: also write per-controller summary (mean ± std), optional `--no-safety` comparison in one run, plots (BG trace for one fixed day per controller, TIR/TBR bar chart).
-8. Optional: `decision_every` / hold logic exposed in the API for HTTP users.
-9. Optional: more tests (safety triggers when BG falls, `hybrid_bolus=False` gives no bolus, explore mode varies basal, metrics on known arrays).
+5. ~~README, `.gitignore`, git repo, tag v0.1.~~ Done. Still to do: tags v0.2 / v0.3, README sections for API/client polish and evaluation.
+6. v0.2 — API: session cleanup (TTL or max-sessions; memory grows otherwise); `GET /metrics` before the first step returns 500 (NaN); `hours <= 0` is accepted; `DELETE` on an unknown id returns 200 although §4.5 says 404.
+7. v0.2 — client: add `reset()`, and `decision_every` in `run_episode` (hold logic for HTTP users).
+8. v0.3 — `evaluate.py`: record step count and `terminated` per row (an episode that crashes early is currently scored on the shorter series); reset hook for stateful policies (LLM history, NN hidden state leak across patients); per-controller summary (mean ± std); `--no-safety` comparison in one run; plots (BG trace for one fixed day per controller, TIR/TBR bar chart).
+9. For the RL owner: `risk_diff` sums to roughly start risk − end risk over an episode and has no termination penalty; compare with `tir` early.
 10. Optional: Dockerfile for teammates on Windows.
 
 **Open questions (need the user / mentor)**

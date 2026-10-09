@@ -1,18 +1,37 @@
 import gymnasium as gym
 import numpy as np
 
-from glucoframe.core.session import BASAL_RANGE, HISTORY_LEN, SimSession
+from glucoframe.core.session import (BASAL_RANGE, HISTORY_LEN, PATIENTS, RESERVED_SEEDS,
+                                     SimSession)
+
+TRAIN_SEEDS = tuple(range(100))   # alapértelmezett tanító seedek: 0..99 (a teszt 100-102 kimarad)
 
 
 class GlucoEnv(gym.Env):
     """Gymnasium-adapter az RL-nek: közvetlenül a core-t hívja, HTTP nélkül.
 
     Akció: a in [-1, 1] -> bázis = basal_ss * 3**a  (a=0 a nyugalmi bázis).
+
+    Minden reset() új napot sorsol a seed_pool-ból (és új beteget a patients-ből),
+    különben az ügynök egyetlen napot tanulna meg. A sorsolás az env saját
+    véletlenszám-generátorából jön: a `seed` (vagy reset(seed=...)) ezt seedeli,
+    így egy tanítás egyetlen számból reprodukálható.
+    Rögzített nap hibakereséshez: seed_pool=[k].
     """
 
-    def __init__(self, patient="adult#001", seed=0, hours=24, **kwargs):
-        self.kwargs = dict(patient=patient, hours=hours, **kwargs)
-        self.session = SimSession(seed=seed, **self.kwargs)
+    def __init__(self, patient="adult#001", seed=0, hours=24,
+                 patients=None, seed_pool=None, **kwargs):
+        self.patients = list(patients) if patients else [patient]
+        self.seed_pool = [int(s) for s in (TRAIN_SEEDS if seed_pool is None else seed_pool)]
+        unknown = [p for p in self.patients if p not in PATIENTS]
+        if unknown:
+            raise ValueError(f"Ismeretlen beteg: {unknown}")
+        reserved = sorted(set(self.seed_pool) & set(RESERVED_SEEDS))
+        if reserved or not self.seed_pool:
+            raise ValueError(f"A seed_pool üres, vagy tesztre fenntartott seedet tartalmaz: {reserved}")
+        self.kwargs = dict(hours=hours, **kwargs)
+        self._first_seed = seed
+        self.session = None           # az első reset() hozza létre
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(1,), dtype=np.float32)
         self.observation_space = gym.spaces.Box(-np.inf, np.inf,
                                                 shape=(HISTORY_LEN + 4,), dtype=np.float32)
@@ -24,13 +43,34 @@ class GlucoEnv(gym.Env):
                          obs["iob"], obs["cho"] / 10.0,
                          np.sin(angle), np.cos(angle)], dtype=np.float32)
 
+    @staticmethod
+    def to_basal(basal_ss, action):
+        """Akció [-1, 1] -> bázis (U/perc) a beteg nyugalmi bázisához viszonyítva."""
+        a = float(np.clip(np.asarray(action).reshape(-1)[0], -1, 1))
+        return basal_ss * BASAL_RANGE ** a
+
     def reset(self, seed=None, options=None):
+        if seed is None:              # az első reset a konstruktor seedjét használja
+            seed, self._first_seed = self._first_seed, None
         super().reset(seed=seed)
-        if seed is not None:   # új seed -> új forgatókönyv és szenzorzaj
-            self.session = SimSession(seed=seed, **self.kwargs)
-        return self.to_vector(self.session.reset()), {}
+        day = int(self.np_random.choice(self.seed_pool))
+        patient = str(self.np_random.choice(self.patients))
+        self.session = SimSession(patient, seed=day, **self.kwargs)
+        return self.to_vector(self.session.observation()), {"patient": patient, "seed": day}
 
     def step(self, action):
-        basal = self.session.basal_ss * BASAL_RANGE ** float(np.clip(action[0], -1, 1))
+        basal = self.to_basal(self.session.basal_ss, action)
         obs, reward, terminated, truncated, info = self.session.step(basal)
         return self.to_vector(obs), reward, terminated, truncated, info
+
+
+def as_policy(model, deterministic=True):
+    """Betanított SB3-modell -> policy(obs) a közös kiértékelőhöz (evaluate.py).
+
+    Így az RL-megoldás ugyanúgy mérhető a tesztkészleten, mint a többi,
+    és a GlucoEnv-nek soha nem kell tesztseedet látnia.
+    """
+    def policy(obs):
+        action, _ = model.predict(GlucoEnv.to_vector(obs), deterministic=deterministic)
+        return GlucoEnv.to_basal(obs["basal_ss"], action)
+    return policy

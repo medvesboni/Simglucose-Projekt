@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from glucoframe.core.session import BASAL_RANGE, SimSession, run_episode
+from glucoframe.core.session import BASAL_RANGE, RESERVED_SEEDS, SimSession, run_episode
 from glucoframe.policies import steady
 
 EXPLORE_EVERY = 10   # felfedezésnél 30 percenként új, véletlen bázis
@@ -39,6 +39,8 @@ def main():
     ap.add_argument("--explore", action="store_true", help="véletlen bázis a tanítóadathoz")
     ap.add_argument("--out", default="data/baseline.csv")
     a = ap.parse_args()
+    if set(a.seeds) & set(RESERVED_SEEDS):
+        ap.error(f"A {RESERVED_SEEDS} seedek a tesztkészletnek vannak fenntartva (evaluate.py)")
     logs, rows = [], []
     for p in a.patients:
         for sd in a.seeds:

@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from glucoframe.core.session import SimSession, run_episode
+from glucoframe.core.session import RESERVED_SEEDS, SimSession, run_episode
 
 TEST_PATIENTS = [f"adult#{i:03d}" for i in range(1, 11)]
-TEST_SEEDS = [100, 101, 102]          # a tanításhoz SOHA ne használjátok ezeket
+TEST_SEEDS = list(RESERVED_SEEDS)     # a tanításhoz SOHA ne használjátok ezeket
 
 
 def load_policy(path):

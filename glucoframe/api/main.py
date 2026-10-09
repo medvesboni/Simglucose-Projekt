@@ -5,9 +5,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
+from glucoframe import __version__
 from glucoframe.core.session import PATIENTS, SimSession
 
-app = FastAPI(title="glucoframe", version="0.1.0")
+app = FastAPI(title="glucoframe", version=__version__)
 SESSIONS: dict[str, SimSession] = {}
 
 
@@ -58,6 +59,8 @@ def reset(session_id: str):
 @app.post("/sessions/{session_id}/step")
 def step(session_id: str, req: StepRequest):
     s = get_session(session_id)
+    if s.done:
+        raise HTTPException(409, "Az epizód véget ért, előbb reset kell")
     obs, reward, terminated, truncated, info = s.step(req.basal)
     return {"observation": obs, "reward": reward, "terminated": terminated,
             "truncated": truncated, "info": info}
