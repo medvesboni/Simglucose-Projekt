@@ -2,7 +2,7 @@
 
 Ez a dokumentum elmagyarázza, mit csinál a program, hogyan illeszkednek egymáshoz a részei,
 hogyan kell hozzá környezetet létrehozni, és hogyan lehet lépésről lépésre kipróbálni.
-A **0.1**-es verziót írja le.
+A **0.1.1**-es verziót írja le.
 
 English version: [HOW_IT_WORKS.md](HOW_IT_WORKS.md). Rövid használati összefoglaló:
 [README.md](../README.md). Tervezési döntések és simglucose-buktatók: [CLAUDE.md](../CLAUDE.md).
@@ -263,7 +263,8 @@ Minden session éjfélkor indul, mert a szimulátor az étkezéseket éjféltől
 | `glucoframe/baseline.py` | baseline- és explore-adatgenerátor (CLI) |
 | `glucoframe/evaluate.py` | közös kiértékelő (CLI) |
 | `glucoframe/policies.py` | referenciaszabályzók: `steady` és `zero` |
-| `tests/` | 21 automatikus teszt |
+| `tests/` | 27 automatikus teszt (ebből 4-hez kell az RL-kiegészítő) |
+| `examples/` | kiinduló szkriptek az RL-megoldáshoz: `train_ppo.py`, `ppo_policy.py` |
 | `first_sim.py` | nyers simglucose-futtatás glucoframe nélkül, összehasonlításhoz |
 
 ---
@@ -336,7 +337,7 @@ idő a gépedtől függ (kb. 9 másodperc egy szimulált nap).
 python -m pytest -q
 ```
 
-**Várt eredmény:** `21 passed`, kb. 10 másodperc alatt. Két figyelmeztetés a végtelen megfigyelési
+**Várt eredmény:** `23 passed, 1 skipped`, kb. 10 másodperc alatt, vagy `27 passed` kb. 25 másodperc alatt, ha a `.[rl]`-t telepítetted. Két figyelmeztetés a végtelen megfigyelési
 térről normális.
 
 Ha `ModuleNotFoundError: No module named 'pkg_resources'` hibával elszáll, lásd a 13. fejezetet.
@@ -618,7 +619,7 @@ git status --short
 
 ### Ellenőrzőlista
 
-- [ ] 1. lépés: 21 teszt átmegy
+- [ ] 1. lépés: minden teszt átmegy (23 + 1 kihagyva, vagy 27 a `.[rl]`-lel)
 - [ ] 2. lépés: a nyers szimulátor TIR 88.1-et ad
 - [ ] 3. lépés: egy nap TIR 96.9-et ad, kétszer egymás után
 - [ ] 4. lépés: más seed más napot ad

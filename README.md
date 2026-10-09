@@ -21,7 +21,7 @@ cd Simglucose-Projekt
 python -m venv .venv
 .venv\Scripts\activate            # Linux/macOS: source .venv/bin/activate
 pip install -e .                  # RL teammate: pip install -e .[rl]
-python -m pytest -q               # 21 passed
+python -m pytest -q               # 23 passed, 1 skipped (27 passed with .[rl])
 ```
 
 > **Do not `pip install stable-baselines3` (or torch) on its own.** It upgrades setuptools to 81+,
@@ -89,11 +89,13 @@ python -m glucoframe.evaluate my_package.my_module:policy --name llm --decision-
 
 ## RL: `GlucoEnv`
 
+Full guide for the RL solution: [docs/RL_GUIDE.md](docs/RL_GUIDE.md).
+
 ```python
 from stable_baselines3 import PPO
 from glucoframe.gym_env import GlucoEnv, as_policy
 
-env = GlucoEnv(patient="adult#001", seed=0, reward="tir")   # every episode is a new day from seeds 0..99
+env = GlucoEnv(patient="adult#001", reward="tir")           # every episode is a new day from seeds 0..99
 model = PPO("MlpPolicy", env, seed=0, verbose=1)
 model.learn(total_timesteps=100_000)
 model.save("models/ppo")
@@ -106,8 +108,24 @@ policy = as_policy(model)          # -> policy(obs), usable with glucoframe.eval
 - **Observation**: 24 floats — `cgm_history / 100` (20), `iob`, `cho / 10`, `sin` and `cos` of the time of day.
 - **Days**: each `reset()` draws a seed from `seed_pool` (default 0–99) and a patient from `patients`.
   `seed=` (or `reset(seed=...)`) seeds that draw, so a whole training run is reproducible from one number.
+  With no seed at all the draw is random, so parallel environments never play the same days.
   For a fixed day while debugging: `GlucoEnv(seed_pool=[3])`. For validation use seeds outside both
-  the training pool and 100–102, e.g. `seed_pool=range(200, 210)`.
+  the training pool and 100–102, e.g. 200–209.
+- **Parallel environments**: build them with SB3's `make_vec_env`, which gives each one its own seed:
+
+  ```python
+  from stable_baselines3.common.env_util import make_vec_env
+  from stable_baselines3.common.vec_env import SubprocVecEnv
+
+  env = make_vec_env(GlucoEnv, n_envs=4, seed=0, env_kwargs=dict(reward="tir"), vec_env_cls=SubprocVecEnv)
+  ```
+
+  On Windows, `SubprocVecEnv` needs the script body under `if __name__ == "__main__":`.
+- **`VecNormalize`**: if you train with it, pass it to the evaluator wrapper too —
+  `as_policy(model, vec_normalize=venv)` — or the model is scored on un-normalised observations.
+- **Starter scripts**: `python examples/train_ppo.py --steps 100000 --envs 4 --out models/ppo` trains and
+  prints validation metrics; `python -m glucoframe.evaluate examples.ppo_policy:policy --name ppo`
+  scores the saved model on the test set.
 - **Reward**: `reward="risk_diff"` (simglucose default) or `"tir"` (+1 in range, −1 high, −5 low).
   Note that `risk_diff` is a difference of consecutive risks, so over an episode it sums to roughly
   *start risk − end risk* and says little about what happened in between. Compare it with `tir` early.

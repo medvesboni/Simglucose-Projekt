@@ -67,8 +67,12 @@ glucoframe/
   policies.py      # reference policies: steady (baseline), zero (sanity check)
 tests/
   test_session.py  # 13 tests: core rules, safety, hybrid bolus, IOB, finished-episode guard, API, client, baseline CLI
-  test_gym_env.py  # 6 tests: new day per reset, reproducibility, pools, reserved seeds, gymnasium checker, as_policy
+  test_gym_env.py  # 8 tests: new day per reset, reproducibility, unseeded envs differ, pools, reserved seeds, gymnasium checker, as_policy (+VecNormalize)
   test_metrics.py  # 2 tests: metrics on a known series, tir reward
+  test_rl_integration.py  # 4 tests, skipped without SB3: check_env, parallel envs differ, make_vec_env seed, PPO -> evaluate
+examples/
+  train_ppo.py     # starter PPO training for the RL owner (make_vec_env, validation seeds 200-202)
+  ppo_policy.py    # saved model as "examples.ppo_policy:policy" for evaluate.py
 first_sim.py       # minimal raw-simglucose example (no glucoframe), useful for onboarding
 requirements.txt
 requirements-rl.txt
@@ -125,8 +129,10 @@ def policy(obs: dict) -> float:   # returns basal in U/min
 - Action: `Box(-1, 1, (1,))`, mapped as `basal = basal_ss * 3 ** a` → range [basal_ss/3, 3·basal_ss], `a = 0` = steady-state basal.
 - Observation vector (24 floats): `cgm_history/100` (20), `iob`, `cho/10`, `sin(t)`, `cos(t)`.
 - Passes SB3 `check_env`; short PPO run works (~16 ms/step).
-- `GlucoEnv(patient, seed=0, hours=24, patients=None, seed_pool=None, **session_kwargs)`. Every `reset()` draws a day from `seed_pool` (default 0–99) and a patient from `patients` (default `[patient]`) using the env's `np_random`; `seed` / `reset(seed=k)` seed that draw (they do **not** select day k). Fixed day: `seed_pool=[k]`. Reserved seeds in the pool → `ValueError`. `reset()` info = `{"patient", "seed"}`.
-- `as_policy(model)` wraps an SB3 model into `policy(obs)` for `evaluate.py`; `GlucoEnv.to_basal(basal_ss, action)` is the action mapping.
+- `GlucoEnv(patient, seed=None, hours=24, patients=None, seed_pool=None, **session_kwargs)`. Every `reset()` draws a day from `seed_pool` (default 0–99) and a patient from `patients` (default `[patient]`) using the env's `np_random`; `seed` / `reset(seed=k)` seed that draw (they do **not** select day k). Fixed day: `seed_pool=[k]`. Reserved seeds in the pool → `ValueError`. `reset()` info = `{"patient", "seed"}`.
+- `seed` defaults to `None` (random) since v0.1.1. With the v0.1.0 default of 0, parallel envs built without seeds all played the identical day sequence (measured: 85, 85, 85, 85). Reproducibility comes from SB3: `PPO(seed=...)` / `make_vec_env(seed=...)` hand each env `seed + rank`.
+- `as_policy(model, deterministic=True, vec_normalize=None)` wraps an SB3 model into `policy(obs)` for `evaluate.py`; pass the `VecNormalize` if one was used in training. `GlucoEnv.to_basal(basal_ss, action)` is the action mapping.
+- Starter scripts for the RL owner: `examples/train_ppo.py` (train + validate on seeds 200–202) and `examples/ppo_policy.py` (saved model as `module:policy` for `evaluate.py`). Validation seeds must be outside 0–99 and 100–102.
 
 ### 4.5 REST API (`uvicorn glucoframe.api.main:app --port 8000 --workers 1`)
 
@@ -159,7 +165,7 @@ Sessions live in process memory → **single worker only**; unknown id → 404.
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -e .                           # RL: pip install -e .[rl]   (never install SB3/torch on its own, see §6.1)
-python -m pytest -q                        # 21 passed, ~10 s
+python -m pytest -q                        # 23 passed + 1 skipped, ~10 s (27 passed with .[rl], ~25 s)
 python first_sim.py                        # raw simglucose sanity check
 uvicorn glucoframe.api.main:app --port 8000 --workers 1
 python -m glucoframe.baseline --out data/baseline.csv                       # 10 adults × seeds 0,1,2

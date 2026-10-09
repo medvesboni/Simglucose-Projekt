@@ -24,12 +24,33 @@ def test_same_seed_same_sequence_of_days():
     assert first == days(a, 4, seed=7)         # reset(seed=...) újraindítja a sorozatot
 
 
+def test_unseeded_envs_do_not_share_a_sequence():
+    # párhuzamos enveknél (alapértelmezett konstruktor) nem játszhatja mind ugyanazt
+    assert days(GlucoEnv(hours=1), 6) != days(GlucoEnv(hours=1), 6)
+
+
+def test_as_policy_applies_vec_normalize():
+    class FakeNorm:
+        def normalize_obs(self, vec):
+            return vec * 0 + 7
+
+    class FakeModel:
+        def predict(self, vec, deterministic=True):
+            assert (vec == 7).all()
+            return np.zeros(1, dtype=np.float32), None
+
+    env = GlucoEnv(hours=1)
+    env.reset()
+    obs = env.session.observation()
+    assert as_policy(FakeModel(), vec_normalize=FakeNorm())(obs) == pytest.approx(obs["basal_ss"])
+
+
 def test_fixed_day_pool_and_patient_pool():
     env = GlucoEnv(seed_pool=[3], hours=1)
     o1, _ = env.reset()
     o2, _ = env.reset()
     assert np.array_equal(o1, o2)
-    env = GlucoEnv(patients=["adult#001", "adult#002"], hours=1)
+    env = GlucoEnv(patients=["adult#001", "adult#002"], seed=0, hours=1)
     assert {env.reset()[1]["patient"] for _ in range(8)} == {"adult#001", "adult#002"}
 
 
