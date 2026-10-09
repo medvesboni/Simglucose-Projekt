@@ -1,7 +1,7 @@
 # How glucoframe works
 
 This document explains what the program does, how its parts fit together, how to set up an
-environment for it, and how to test it step by step. It describes version **0.1**.
+environment for it, and how to test it step by step. It describes version **0.1.1**.
 
 Magyar változat: [HOGYAN_MUKODIK.md](HOGYAN_MUKODIK.md). For a short usage reference see [README.md](../README.md). For design decisions and simglucose
 pitfalls see [CLAUDE.md](../CLAUDE.md).
@@ -254,7 +254,8 @@ Every session starts at midnight, because the simulator schedules meals in minut
 | `glucoframe/baseline.py` | baseline and explore data generator (CLI) |
 | `glucoframe/evaluate.py` | common evaluator (CLI) |
 | `glucoframe/policies.py` | reference policies `steady` and `zero` |
-| `tests/` | 21 automated tests |
+| `tests/` | 27 automated tests (4 of them need the RL extras) |
+| `examples/` | starter scripts for the RL solution: `train_ppo.py`, `ppo_policy.py` |
 | `first_sim.py` | a bare simglucose run without glucoframe, for comparison |
 
 ---
@@ -326,7 +327,7 @@ Python 3.11 and are reproducible; timings depend on your machine (about 9 second
 python -m pytest -q
 ```
 
-**Expect:** `21 passed` in about 10 seconds. Two warnings about an infinite observation space are normal.
+**Expect:** `23 passed, 1 skipped` in about 10 seconds, or `27 passed` in about 25 seconds if you installed `.[rl]`. Two warnings about an infinite observation space are normal.
 
 If this fails with `ModuleNotFoundError: No module named 'pkg_resources'`, see §13.
 
@@ -605,7 +606,7 @@ git status --short
 
 ### Checklist
 
-- [ ] Step 1: 21 tests pass
+- [ ] Step 1: all tests pass (23 + 1 skipped, or 27 with `.[rl]`)
 - [ ] Step 2: raw simulator gives TIR 88.1
 - [ ] Step 3: one day gives TIR 96.9, twice in a row
 - [ ] Step 4: another seed gives another day
