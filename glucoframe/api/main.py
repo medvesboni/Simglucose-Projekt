@@ -59,6 +59,8 @@ def reset(session_id: str):
 @app.post("/sessions/{session_id}/step")
 def step(session_id: str, req: StepRequest):
     s = get_session(session_id)
+    if s.done:
+        raise HTTPException(409, "Az epizód véget ért, előbb reset kell")
     obs, reward, terminated, truncated, info = s.step(req.basal)
     return {"observation": obs, "reward": reward, "terminated": terminated,
             "truncated": truncated, "info": info}

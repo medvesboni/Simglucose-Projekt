@@ -19,6 +19,7 @@ IOB_WINDOW_MIN = 240      # aktív inzulin: lineáris lecsengés 4 óra alatt
 MAX_BASAL_FACTOR = 5.0    # biztonsági plafon: a nyugalmi bázis 5-szöröse
 SAFETY_FORECAST_MIN = 30  # ennyi percre előre becsül a biztonsági réteg
 SAFETY_BG_LIMIT = 80      # mg/dL: ha az előrejelzés ez alá esik, bázis leáll
+RESERVED_SEEDS = (100, 101, 102)   # a közös tesztkészlet seedjei: tanításra tilos
 BASAL_RANGE = 3.0         # tanulható tartomány: basal_ss/3 ... 3*basal_ss
 START_TIME = datetime(2026, 1, 1, 0, 0, 0)   # mindig éjfél (RandomScenario miatt)
 
@@ -59,9 +60,13 @@ class SimSession:
     def reset(self):
         step = self.env.reset()
         self.t = 0
+        self.done = False
         self.last_step = step
         self.cgm_hist = [step.observation.CGM]
-        self.insulin_hist = []                     # U / lépés
+        # U / lépés. A beteg nyugalmi állapotból indul, ezért az előzmény is nyugalmi
+        # bázissal van feltöltve: az IOB így nem kúszik fel 0-ról az első 4 órában.
+        per_step = self.basal_ss * self.env.sample_time
+        self.insulin_hist = [per_step] * int(IOB_WINDOW_MIN / self.env.sample_time)
         self.log = []
         return self.observation()
 
@@ -91,6 +96,8 @@ class SimSession:
     def _safety(self, basal):
         triggered = False
         basal = min(basal, MAX_BASAL_FACTOR * self.basal_ss)
+        # Kétpontos meredekség. Mérve (2026-10): 4-6 pontos simítás nem csökkenti a
+        # leállások számát, mert azok nem zajból, hanem valódi étkezés utáni esésből jönnek.
         if len(self.cgm_hist) >= 2:
             slope = (self.cgm_hist[-1] - self.cgm_hist[-2]) / self.env.sample_time
             if self.cgm_hist[-1] + slope * SAFETY_FORECAST_MIN < SAFETY_BG_LIMIT:   # lineáris előrejelzés
@@ -99,6 +106,8 @@ class SimSession:
 
     def step(self, basal):
         """basal: U/perc. Visszaad: (obs, reward, terminated, truncated, info)."""
+        if self.done:   # az időkorlát közös szabály: a mérőszámok csak így összevethetők
+            raise RuntimeError("Az epizód véget ért, előbb reset() kell")
         basal = float(basal)
         if not math.isfinite(basal):   # hibás policy ne tűnjön el csendben
             raise ValueError(f"A bázis nem véges szám: {basal}")
@@ -125,6 +134,7 @@ class SimSession:
         })
         terminated = bool(step.done)
         truncated = self.t >= self.max_steps
+        self.done = terminated or truncated
         info = {"bg": step.info["bg"], "time": step.info["time"].isoformat(),
                 "safety_triggered": triggered}
         return self.observation(), float(step.reward), terminated, truncated, info
