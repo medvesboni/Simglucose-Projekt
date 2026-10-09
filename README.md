@@ -8,6 +8,9 @@ same seeds, same meals, same meal bolus, same safety layer, same metrics.
 A solution only decides one number every 3 minutes: the **basal insulin rate in U/min**.
 The framework does the rest.
 
+For a detailed explanation of how it works and a step-by-step testing guide, see
+[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) (magyarul: [docs/HOGYAN_MUKODIK.md](docs/HOGYAN_MUKODIK.md)).
+
 ## Install
 
 Python 3.11 is required.
