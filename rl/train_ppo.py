@@ -32,14 +32,37 @@ def main():
     env = make_vec_env(GlucoEnv, n_envs=a.envs, seed=a.seed,
                        env_kwargs=dict(patient=a.patient, reward=a.reward),
                        vec_env_cls=SubprocVecEnv if a.envs > 1 else None)
-    model = PPO("MlpPolicy", env, seed=a.seed, verbose=1)
-    model.learn(total_timesteps=a.steps)
+    model = PPO(
+        "MlpPolicy",
+        env,
+        seed=a.seed,
+        verbose=1,
+        tensorboard_log="logs/"
+    )       
+    model.learn(
+        total_timesteps=a.steps,
+        tb_log_name=f"ppo_{a.reward}"
+    )
     model.save(a.out)
     env.close()
 
-    df = evaluate.evaluate(as_policy(model), "ppo", patients=[a.patient], seeds=VALIDATION_SEEDS)
+    df = evaluate.evaluate(
+        as_policy(model),
+        "ppo",
+        patients=[a.patient],
+        seeds=VALIDATION_SEEDS
+    )
+
     print(f"\nValidáció ({a.patient}, seedek {VALIDATION_SEEDS}):")
-    print(df[["TIR", "TBR70", "TBR54", "TAR180", "CV"]].mean().round(2))
+
+    summary = df[["TIR", "TBR70", "TBR54", "TAR180", "CV"]].mean().round(2)
+
+    print(summary)
+
+    validation_path = f"{a.out}_validation.csv"
+    df.to_csv(validation_path, index=False)
+
+    print(f"\nValidációs eredmények mentve: {validation_path}")
 
 
 if __name__ == "__main__":   # Windows + SubprocVecEnv miatt kötelező
