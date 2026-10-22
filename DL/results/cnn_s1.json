@@ -1,0 +1,97 @@
+{
+  "name": "cnn_s1",
+  "model": "cnn",
+  "seed": 1,
+  "parameter_count": 49036,
+  "train_days": 700,
+  "epochs_run": 37,
+  "train_seconds": 326.4,
+  "settings": {
+    "model": "cnn",
+    "epochs": 100,
+    "batch_size": 256,
+    "learning_rate": 0.001,
+    "optimizer": "adam",
+    "loss": "mse",
+    "hypo_weight": 0.0,
+    "use_static": false,
+    "encoder_units": 0,
+    "head_units": 128,
+    "dropout": 0.1,
+    "train_fraction": 1.0,
+    "patience": 10,
+    "seed": 1,
+    "name": "",
+    "backend": "torch"
+  },
+  "val": {
+    "horizons": [
+      {
+        "minutes": 30,
+        "rmse": 12.493524551391602,
+        "mae": 9.410615921020508,
+        "rmse_meal_free": 12.368988037109375
+      },
+      {
+        "minutes": 60,
+        "rmse": 17.267534255981445,
+        "mae": 12.871491432189941,
+        "rmse_meal_free": 15.602925300598145
+      },
+      {
+        "minutes": 120,
+        "rmse": 23.607696533203125,
+        "mae": 17.721431732177734,
+        "rmse_meal_free": 20.878238677978516
+      },
+      {
+        "minutes": 180,
+        "rmse": 26.419736862182617,
+        "mae": 20.014930725097656,
+        "rmse_meal_free": 23.686193466186523
+      }
+    ],
+    "rmse_whole_trajectory": 20.493932723999023,
+    "hypo_precision": 0.8567193675889329,
+    "hypo_recall": 0.6628440366972477,
+    "hypo_rate": 0.06507462686567164,
+    "basal_effect_mgdl": -29.415416717529297,
+    "basal_effect_correct_sign": 0.9987562189054726,
+    "window_count": 20100
+  },
+  "test": {
+    "horizons": [
+      {
+        "minutes": 30,
+        "rmse": 12.36760425567627,
+        "mae": 9.320099830627441,
+        "rmse_meal_free": 12.347020149230957
+      },
+      {
+        "minutes": 60,
+        "rmse": 16.766382217407227,
+        "mae": 12.461892127990723,
+        "rmse_meal_free": 15.068930625915527
+      },
+      {
+        "minutes": 120,
+        "rmse": 21.9775390625,
+        "mae": 16.551498413085938,
+        "rmse_meal_free": 18.834712982177734
+      },
+      {
+        "minutes": 180,
+        "rmse": 24.56467628479004,
+        "mae": 18.486278533935547,
+        "rmse_meal_free": 20.953311920166016
+      }
+    ],
+    "rmse_whole_trajectory": 19.292449951171875,
+    "hypo_precision": 0.8533077660594439,
+    "hypo_recall": 0.6472727272727272,
+    "hypo_rate": 0.06840796019900497,
+    "basal_effect_mgdl": -28.74295425415039,
+    "basal_effect_correct_sign": 0.997363184079602,
+    "window_count": 20100
+  }
+}
