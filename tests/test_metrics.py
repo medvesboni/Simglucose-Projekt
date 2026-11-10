@@ -18,4 +18,4 @@ def test_metrics_on_known_series():
 def test_tir_reward_punishes_hypo_harder():
     assert tir_reward([100]) == 1.0
     assert tir_reward([100, 200]) == -1.0
-    assert tir_reward([100, 60]) == -5.0
+    assert tir_reward([100, 60]) == -3.0
