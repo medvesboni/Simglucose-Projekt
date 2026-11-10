@@ -104,39 +104,77 @@ class SimSession:
                 basal, triggered = 0.0, True
         return basal, triggered
 
-    def step(self, basal):
-        """basal: U/perc. Visszaad: (obs, reward, terminated, truncated, info)."""
+    def step(self, basal, bolus=None):
+        """Egy szimulációs lépés.
+
+        basal: U/perc.
+        bolus:
+          - None: a régi működés marad; hybrid_bolus=True esetén a BBController számolja.
+          - szám: külső controller által megadott bolus-ráta U/percben. Ilyenkor az
+            automatikus bolus nem fut le.
+
+        Visszaad: (obs, reward, terminated, truncated, info).
+        """
         if self.done:   # az időkorlát közös szabály: a mérőszámok csak így összevethetők
             raise RuntimeError("Az epizód véget ért, előbb reset() kell")
+
         basal = float(basal)
         if not math.isfinite(basal):   # hibás policy ne tűnjön el csendben
             raise ValueError(f"A bázis nem véges szám: {basal}")
-        basal = max(0.0, basal)        # a pumpa sem tud negatívat adni
+        requested_basal = max(0.0, basal)   # a pumpa sem tud negatívat adni
+        basal = requested_basal
+
         prev = self.last_step
-        bolus = 0.0
-        if self.hybrid_bolus:   # étkezési bolus a basal-bolus szabályból
-            bolus = self.bb.policy(prev.observation, prev.reward, prev.done, **prev.info).bolus
+        if bolus is None:
+            bolus_rate = 0.0
+            if self.hybrid_bolus:   # régi működés: automatikus étkezési bolus
+                bolus_rate = self.bb.policy(
+                    prev.observation, prev.reward, prev.done, **prev.info
+                ).bolus
+            bolus_source = "auto" if self.hybrid_bolus else "none"
+        else:
+            bolus_rate = float(bolus)
+            if not math.isfinite(bolus_rate):
+                raise ValueError(f"A bolus nem véges szám: {bolus_rate}")
+            bolus_rate = max(0.0, bolus_rate)
+            bolus_source = "external"
+
         triggered = False
         if self.safety:
             basal, triggered = self._safety(basal)
-        step = self.env.step(Action(basal=basal, bolus=bolus),
-                             reward_fun=self.reward_fun)
+
+        step = self.env.step(
+            Action(basal=basal, bolus=bolus_rate),
+            reward_fun=self.reward_fun,
+        )
         self.t += 1
         self.last_step = step
         self.cgm_hist.append(step.observation.CGM)
-        self.insulin_hist.append((basal + bolus) * self.env.sample_time)
+
+        basal_units = basal * self.env.sample_time
+        bolus_units = bolus_rate * self.env.sample_time
+        self.insulin_hist.append(basal_units + bolus_units)
+
         self.log.append({
             "time": step.info["time"].isoformat(), "bg": step.info["bg"],
             "cgm": step.observation.CGM, "cho": step.info["meal"] * self.env.sample_time,
-            "basal": basal, "bolus": bolus * self.env.sample_time,
+            "basal": basal, "requested_basal": requested_basal,
+            "bolus": bolus_units, "bolus_rate": bolus_rate, "bolus_source": bolus_source,
             "reward": step.reward, "risk": step.info["risk"],
             "safety_triggered": triggered, "iob": self._iob(),
         })
+
         terminated = bool(step.done)
         truncated = self.t >= self.max_steps
         self.done = terminated or truncated
-        info = {"bg": step.info["bg"], "time": step.info["time"].isoformat(),
-                "safety_triggered": triggered}
+        info = {
+            "bg": step.info["bg"],
+            "time": step.info["time"].isoformat(),
+            "safety_triggered": triggered,
+            "basal": basal,
+            "bolus": bolus_units,
+            "bolus_source": bolus_source,
+        }
         return self.observation(), float(step.reward), terminated, truncated, info
 
     def history(self):
