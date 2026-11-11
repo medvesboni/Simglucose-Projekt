@@ -62,6 +62,8 @@ glucoframe/
     main.py        # FastAPI app, in-memory SESSIONS dict
   client.py        # GlucoClient (httpx): create/step/metrics/history/close/run_episode(policy)
   gym_env.py       # GlucoEnv(gymnasium.Env) for RL, calls core directly
+  features.py      # DL feature rows/windows, identical from logs and live observations
+  predictive.py    # PredictiveController: glucose predictor -> MPC-style basal policy
   baseline.py      # CLI: basal-bolus baseline runs + --explore training data -> CSV
   evaluate.py      # CLI: common evaluator, policy "module:function" on fixed test set
   policies.py      # reference policies: steady (baseline), zero (sanity check)
@@ -70,14 +72,19 @@ tests/
   test_gym_env.py  # 8 tests: new day per reset, reproducibility, unseeded envs differ, pools, reserved seeds, gymnasium checker, as_policy (+VecNormalize)
   test_metrics.py  # 2 tests: metrics on a known series, tir reward
   test_rl_integration.py  # 4 tests, skipped without SB3: check_env, parallel envs differ, make_vec_env seed, PPO -> evaluate
+  test_dl.py       # 8 tests: last_basal, live == log windows, reset/observe hooks, controller choice/validation/evaluate
+  test_dl_keras.py # 3 tests, skipped without keras: feature/DL-format model end to end, adapter scaling
 examples/
   train_ppo.py     # starter PPO training for the RL owner (make_vec_env, validation seeds 200-202)
   ppo_policy.py    # saved model as "examples.ppo_policy:policy" for evaluate.py
+  keras_predictor.py  # feature/DL Keras model -> predict() for PredictiveController
+  dl_policy.py     # saved DL model as "examples.dl_policy:policy" for evaluate.py
 first_sim.py       # minimal raw-simglucose example (no glucoframe), useful for onboarding
 requirements.txt
 requirements-rl.txt
 pyproject.toml     # pip install -e .  /  pip install -e .[rl]; deps read from requirements.txt
 README.md          # teammate-facing install + usage
+docs/              # HOW_IT_WORKS (+ HU), RL_GUIDE, DL_GUIDE
 .github/workflows/tests.yml   # pytest on push to main and on PRs
 ```
 
@@ -117,12 +124,15 @@ run_episode(session, policy, decision_every=1)             # module-level; used 
 | `cho` | g | carbs consumed during the last step (meal announcement signal) |
 | `minute_of_day` | 0–1439 | simulated clock |
 | `basal_ss` | U/min | patient's steady-state basal = `u2ss * BW / 6000` (adult#001 ≈ 0.0211) |
+| `last_basal` | U/min | basal actually delivered in the last step, **after** safety (= log `basal` of that step); `basal_ss` right after `reset()`. Added in 0.1.2 (additive) |
 
 ### 4.3 Policy interface (used by `evaluate.py` and `client.run_episode`)
 
 ```python
 def policy(obs: dict) -> float:   # returns basal in U/min
 ```
+
+Optional hooks for stateful policies (since 0.1.2, honoured by `core.run_episode`, hence `evaluate.py`): `policy.reset()` before every episode; `policy.observe(obs)` on steps where `decision_every` skips the call. `client.run_episode` calls `reset()` only.
 
 ### 4.4 `GlucoEnv` (RL)
 
@@ -158,6 +168,13 @@ Sessions live in process memory → **single worker only**; unknown id → 404.
 - **Test seeds `100, 101, 102` are reserved for `evaluate.py`.** Never train or tune on them. They live in `core.session.RESERVED_SEEDS`; `GlucoEnv` and the `baseline.py` CLI refuse them.
 - Test set: `adult#001…adult#010` × seeds 100–102 × 24 h = 30 simulated days.
 
+### 4.8 DL integration (since 0.1.2)
+
+- `glucoframe/features.py`: `FEATURES = (cgm, iob, cho, basal_mult, tod_sin, tod_cos)`. Log row k ≡ observation after step k. `feature_frame(log, basal_ss)`, `feature_row(obs)`, `FeatureHistory(length=20)` (live, left-padded), `windows_from_log(log, basal_ss, history=20, horizon=0, stride=1)` → `Windows(past, future_basal_mult, future_bg, now)`; only full windows (first ends at row 19). Live and log windows are bit-identical from step 19 on (tested, incl. safety suspends).
+- `glucoframe/predictive.py`: `PredictiveController(predict, candidates=(0,.5,1,1.5,2), horizon=60, history=20, decide_every=1, cost=band_cost)`; `predict(past (n,history,6) raw float32, future_basal_mult (n,horizon), obs) -> (n,horizon) BG mg/dL`. Candidates must be within [0, 3]×`basal_ss`. Ties go to the multiplier closest to 1. `band_cost` = 5×(mg/dL below 70) + (mg/dL above 180), summed.
+- `examples/keras_predictor.py` reads the `feature/DL` save format (`model.keras` + `config.json`: past_features, norm_stats, history, horizon, target_scale_mgdl, use_static; model output = (BG − CGM_now)/scale; static input = basal_ss×100). `examples/dl_policy.py` = `module:policy` for `evaluate.py` (`DL_MODEL`, `DL_DECIDE_EVERY` env vars).
+- Install: `pip install -e .[dl]` (keras 3.15.1, torch 2.14.1; Keras backend defaults to torch).
+
 ---
 
 ## 5. Commands and verified numbers
@@ -165,7 +182,7 @@ Sessions live in process memory → **single worker only**; unknown id → 404.
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -e .                           # RL: pip install -e .[rl]   (never install SB3/torch on its own, see §6.1)
-python -m pytest -q                        # 23 passed + 1 skipped, ~10 s (27 passed with .[rl], ~25 s)
+python -m pytest -q                        # 31 passed + 2 skipped without extras; 38 passed with .[rl] and .[dl] (~40 s)
 python first_sim.py                        # raw simglucose sanity check
 uvicorn glucoframe.api.main:app --port 8000 --workers 1
 python -m glucoframe.baseline --out data/baseline.csv                       # 10 adults × seeds 0,1,2

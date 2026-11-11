@@ -38,6 +38,9 @@ class GlucoClient:
     def run_episode(self, policy, **params):
         """policy(observation) -> basal (U/perc). Visszaadja a metrikákat."""
         sid, obs = self.create(**params)
+        reset_hook = getattr(policy, "reset", None)   # állapotot tartó policy, lásd core.run_episode
+        if callable(reset_hook):
+            reset_hook()
         try:
             while True:
                 obs, reward, terminated, truncated, info = self.step(sid, policy(obs))
