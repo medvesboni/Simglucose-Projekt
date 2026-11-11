@@ -63,6 +63,7 @@ class SimSession:
         self.done = False
         self.last_step = step
         self.cgm_hist = [step.observation.CGM]
+        self.last_basal = self.basal_ss   # induláskor a beteg nyugalmi bázison van (mint az IOB-nál)
         # U / lépés. A beteg nyugalmi állapotból indul, ezért az előzmény is nyugalmi
         # bázissal van feltöltve: az IOB így nem kúszik fel 0-ról az első 4 órában.
         per_step = self.basal_ss * self.env.sample_time
@@ -91,6 +92,9 @@ class SimSession:
             "cho": float(info.get("meal", 0.0) * self.env.sample_time),  # g ebben a lépésben
             "minute_of_day": int(self.env.time.hour * 60 + self.env.time.minute),
             "basal_ss": self.basal_ss,
+            # Az előző lépésben ténylegesen beadott bázis (U/perc), a biztonsági réteg UTÁN.
+            # Előzményt építő policy-knek (pl. DL) kell: a tanítóadat is ezt naplózza.
+            "last_basal": float(self.last_basal),
         }
 
     def _safety(self, basal):
@@ -124,6 +128,7 @@ class SimSession:
         self.t += 1
         self.last_step = step
         self.cgm_hist.append(step.observation.CGM)
+        self.last_basal = basal
         self.insulin_hist.append((basal + bolus) * self.env.sample_time)
         self.log.append({
             "time": step.info["time"].isoformat(), "bg": step.info["bg"],
@@ -151,12 +156,22 @@ def run_episode(session, policy, decision_every=1):
 
     decision_every: ennyi lépésenként dönt újra a policy (pl. LLM: 10 = 30 perc),
     közben az utolsó bázist tartja.
+
+    Állapotot tartó policy (pl. DL-előzmény, LLM-beszélgetés) két opcionális metódust adhat:
+      policy.reset()      minden epizód elején, hogy ne szivárogjon át az előző betegből
+      policy.observe(obs) azokon a lépéseken, ahol nem dönt, hogy az előzménye ne legyen lyukas
     """
     obs = session.reset()
+    reset_hook = getattr(policy, "reset", None)
+    if callable(reset_hook):
+        reset_hook()
+    observe = getattr(policy, "observe", None)
     basal = None
     while True:
         if session.t % decision_every == 0:
             basal = policy(obs)
+        elif callable(observe):
+            observe(obs)
         obs, _, terminated, truncated, _ = session.step(basal)
         if terminated or truncated:
             return

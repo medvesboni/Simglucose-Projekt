@@ -21,7 +21,7 @@ cd Simglucose-Projekt
 python -m venv .venv
 .venv\Scripts\activate            # Linux/macOS: source .venv/bin/activate
 pip install -e .                  # RL teammate: pip install -e .[rl]
-python -m pytest -q               # 23 passed, 1 skipped (27 passed with .[rl])
+python -m pytest -q               # 31 passed, 2 skipped (all 38 with .[rl] and .[dl])
 ```
 
 > **Do not `pip install stable-baselines3` (or torch) on its own.** It upgrades setuptools to 81+,
@@ -59,6 +59,7 @@ One step is 3 minutes; one day is 480 steps. After the episode ends, `step()` ra
 | `cho` | g | carbs eaten during the last step (meal signal) |
 | `minute_of_day` | 0–1439 | simulated clock |
 | `basal_ss` | U/min | this patient's steady-state basal (adult#001 ≈ 0.0211) |
+| `last_basal` | U/min | basal actually delivered in the last step, after the safety layer (`basal_ss` at the start) |
 
 ### What the framework does for you
 
@@ -145,6 +146,36 @@ safety layer off, so the data shows what bad dosing does. CSV columns:
 `time, bg, cgm, cho, basal, bolus, reward, risk, safety_triggered, iob, patient, seed, controller`
 (`basal` in U/min; `bolus` and `cho` are per-step totals in U and g).
 
+## Deep learning: predictor + dosing (NN)
+
+Full guide: [docs/DL_GUIDE.md](docs/DL_GUIDE.md).
+
+The NN solution learns a glucose **predictor** from the CSV logs; the framework turns it into a
+policy. Install the extras with `pip install -e .[dl]` (Keras 3 + torch; never install them on their own).
+
+- **Same features in training and at run time.** `glucoframe.features` builds the feature rows
+  `cgm, iob, cho, basal_mult, tod_sin, tod_cos` from a log (`feature_frame`, `windows_from_log`) and
+  live from observations (`FeatureHistory`). A test guarantees the two are bit-identical, including
+  steps where the safety layer suspended basal (`basal_mult` is the *delivered* basal).
+- **Predictor → policy.** `glucoframe.predictive.PredictiveController(predict)` tries candidate basal
+  multipliers `(0, 0.5, 1, 1.5, 2)`, asks your model for the next 3 hours of BG for each, and picks
+  the one that stays best inside 70–180 mg/dL. You only write
+
+  ```python
+  def predict(past, future_basal_mult, obs):   # (n, 20, 6), (n, 60) -> (n, 60) BG in mg/dL
+      ...
+  ```
+
+  Normalisation and output scaling are yours; the framework passes raw features.
+- **Stateful policies** may define `reset()` (called before every episode) and `observe(obs)` (called
+  on steps where they do not decide), so history never leaks between patients and never has gaps.
+- **Keras models from the `feature/DL` layout** (`model.keras` + `config.json`):
+
+  ```bash
+  $env:DL_MODEL = "DL/saved_models/gru_s1"
+  python -m glucoframe.evaluate examples.dl_policy:policy --name dl --out results/dl.csv
+  ```
+
 ## REST API (LLM)
 
 ```bash
@@ -182,6 +213,8 @@ glucoframe/
   core/rewards.py    risk_diff, tir
   core/metrics.py    clinical metrics from true BG
   gym_env.py         GlucoEnv, as_policy (RL)
+  features.py        feature rows/windows, identical from logs and live (DL)
+  predictive.py      PredictiveController: predictor -> dosing policy (DL)
   api/main.py        FastAPI app
   client.py          GlucoClient
   baseline.py        baseline + explore CSV generator

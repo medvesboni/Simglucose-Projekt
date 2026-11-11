@@ -153,7 +153,7 @@ háromszorosa közé képezi le, a biztonsági plafon pedig az ötszörösénél
 
 ## 6. Mit lát és mit ad vissza egy szabályzó
 
-Minden lépés után a szabályzó egy **megfigyelést** kap, egy ötkulcsos szótárat:
+Minden lépés után a szabályzó egy **megfigyelést** kap, egy hatkulcsos szótárat:
 
 | Kulcs | Mértékegység | Jelentés |
 |---|---|---|
@@ -162,6 +162,7 @@ Minden lépés után a szabályzó egy **megfigyelést** kap, egy ötkulcsos sz�
 | `cho` | g | az utolsó lépésben elfogyasztott szénhidrát; ha nem nulla, étkezés zajlik |
 | `minute_of_day` | 0–1439 | a szimulált óra |
 | `basal_ss` | U/perc | a beteg nyugalmi bázisa |
+| `last_basal` | U/perc | az előző lépésben ténylegesen beadott bázis, a biztonsági réteg után |
 
 Visszaad **egyetlen lebegőpontos számot: a bázist U/percben**. Ennyi a teljes szerződés:
 
@@ -389,7 +390,7 @@ python try_it.py
 **Várt eredmény:**
 
 ```
-observation keys: ['basal_ss', 'cgm_history', 'cho', 'iob', 'minute_of_day']
+observation keys: ['basal_ss', 'cgm_history', 'cho', 'iob', 'last_basal', 'minute_of_day']
 iob at start: 2.5 | basal_ss: 0.0211
 steps: 480 | terminated: False | truncated: True
 {'TIR': 96.9, 'TBR70': 0.0, 'TBR54': 0.0, 'TAR180': 3.1, 'TAR250': 0.0, 'mean_bg': 132.3, 'CV': 17.0, 'LBGI': 0.4, 'HBGI': 2.2, 'RI': 2.6}
