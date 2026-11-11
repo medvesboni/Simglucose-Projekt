@@ -20,10 +20,13 @@ class CreateSession(BaseModel):
     reward: Literal["risk_diff", "tir"] = "risk_diff"
     safety: bool = True
     hybrid_bolus: bool = True
+    control: Literal["bolus", "basal"] = "bolus"
 
 
 class StepRequest(BaseModel):
-    basal: float = Field(ge=0, description="Bázisinzulin, U/perc")
+    """A session control módjának megfelelő mezőt kell küldeni."""
+    bolus: Optional[float] = Field(None, ge=0, description="Bólus ebben a lépésben, U (control=bolus)")
+    basal: Optional[float] = Field(None, ge=0, description="Bázisinzulin, U/perc (control=basal)")
 
 
 def get_session(session_id: str) -> SimSession:
@@ -61,7 +64,10 @@ def step(session_id: str, req: StepRequest):
     s = get_session(session_id)
     if s.done:
         raise HTTPException(409, "Az epizód véget ért, előbb reset kell")
-    obs, reward, terminated, truncated, info = s.step(req.basal)
+    action = req.bolus if s.control == "bolus" else req.basal
+    if action is None:
+        raise HTTPException(422, f"Ez a session control={s.control}: a '{s.control}' mezőt kell küldeni")
+    obs, reward, terminated, truncated, info = s.step(action)
     return {"observation": obs, "reward": reward, "terminated": terminated,
             "truncated": truncated, "info": info}
 

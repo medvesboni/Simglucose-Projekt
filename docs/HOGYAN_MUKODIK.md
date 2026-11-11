@@ -1,5 +1,10 @@
 # Hogyan működik a glucoframe
 
+> **A 0.2.0 óta elavult.** Ez az útmutató a 0.1.x-et írja le, ahol a megoldás a **bázist** szabályozza,
+> és a keretrendszer adja az étkezési bólust. A 0.2.0 óta alapértelmezésben fordítva van: a megoldás
+> **bólust ad egységben (U)**, a keretrendszer pedig a nyugalmi bázist. Az alábbiak `control="basal"`
+> beállítással továbbra is érvényesek. Mi változott: [BOLUS_CONTROL.md](BOLUS_CONTROL.md).
+
 Ez a dokumentum elmagyarázza, mit csinál a program, hogyan illeszkednek egymáshoz a részei,
 hogyan kell hozzá környezetet létrehozni, és hogyan lehet lépésről lépésre kipróbálni.
 A **0.1.1**-es verziót írja le.

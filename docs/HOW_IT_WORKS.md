@@ -1,5 +1,10 @@
 # How glucoframe works
 
+> **Out of date since 0.2.0.** This guide describes 0.1.x, where solutions control **basal** and the
+> framework gives the meal bolus. Since 0.2.0 it is the other way round by default: solutions return
+> a **bolus in units** and the framework gives steady basal. Everything below still holds with
+> `control="basal"`. What changed: [BOLUS_CONTROL.md](BOLUS_CONTROL.md).
+
 This document explains what the program does, how its parts fit together, how to set up an
 environment for it, and how to test it step by step. It describes version **0.1.1**.
 

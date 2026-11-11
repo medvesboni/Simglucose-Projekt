@@ -1,5 +1,11 @@
 # RL guide: training a PPO agent on glucoframe
 
+> **Changed in 0.2.0.** By default the agent now controls the **bolus**: action `a` in [-1, 1] means
+> `bolus = max(0, a) × 15 g / carb_ratio` units, and the framework gives steady basal. This guide
+> was written for basal control; it still applies word for word with `GlucoEnv(..., control="basal")`
+> and `python -m glucoframe.evaluate ... --control basal`. Models trained before 0.2.0 are basal
+> models and must be evaluated with `--control basal`. Details: [BOLUS_CONTROL.md](BOLUS_CONTROL.md).
+
 This guide is for the teammate building the reinforcement learning solution. It says what you
 need to do, in order, and explains how every part of the framework you will touch works.
 It describes glucoframe **0.1.1**.

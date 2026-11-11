@@ -39,7 +39,7 @@ def test_as_policy_applies_vec_normalize():
             assert (vec == 7).all()
             return np.zeros(1, dtype=np.float32), None
 
-    env = GlucoEnv(hours=1)
+    env = GlucoEnv(hours=1, control="basal")
     env.reset()
     obs = env.session.observation()
     assert as_policy(FakeModel(), vec_normalize=FakeNorm())(obs) == pytest.approx(obs["basal_ss"])
@@ -74,9 +74,29 @@ def test_as_policy_maps_action_to_relative_basal():
             assert vec.shape == (24,)
             return np.array([self.a], dtype=np.float32), None
 
-    env = GlucoEnv(hours=1)
+    env = GlucoEnv(hours=1, control="basal")
     env.reset()
     obs = env.session.observation()
     assert as_policy(FakeModel(0.0))(obs) == pytest.approx(obs["basal_ss"])
     assert as_policy(FakeModel(1.0))(obs) == pytest.approx(3 * obs["basal_ss"])
     assert as_policy(FakeModel(-5.0))(obs) == pytest.approx(obs["basal_ss"] / 3)   # levágva
+
+
+def test_bolus_action_mapping():
+    class FakeModel:
+        def __init__(self, a):
+            self.a = a
+
+        def predict(self, vec, deterministic=True):
+            return np.array([self.a], dtype=np.float32), None
+
+    env = GlucoEnv(patient="adult#001", hours=1)     # alapértelmezés: bólus
+    env.reset()
+    obs = env.session.observation()
+    assert obs["control"] == "bolus"
+    assert as_policy(FakeModel(1.0))(obs) == pytest.approx(15 / 10)   # 15 g bólusa, CR = 10
+    assert as_policy(FakeModel(0.5))(obs) == pytest.approx(0.75)
+    assert as_policy(FakeModel(0.0))(obs) == 0.0                       # a <= 0: nincs bólus
+    assert as_policy(FakeModel(-1.0))(obs) == 0.0
+    env.step(np.array([1.0], dtype=np.float32))
+    assert env.session.history()["bolus"].iloc[-1] == pytest.approx(1.5)

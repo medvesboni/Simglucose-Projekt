@@ -5,12 +5,17 @@ from glucoframe.core.session import (BASAL_RANGE, HISTORY_LEN, PATIENTS, RESERVE
                                      SimSession)
 
 TRAIN_SEEDS = tuple(range(100))   # alapértelmezett tanító seedek: 0..99 (a teszt 100-102 kimarad)
+# Bólus módban a=1 annyi inzulin, amennyi 15 g szénhidráthoz kell: ennyit eszik a beteg egy
+# 3 perces lépésben legfeljebb (5 g/perc). Nagyobb adag több egymást követő lépésben adható.
+BOLUS_ACTION_CARBS_G = 15.0
 
 
 class GlucoEnv(gym.Env):
     """Gymnasium-adapter az RL-nek: közvetlenül a core-t hívja, HTTP nélkül.
 
-    Akció: a in [-1, 1] -> bázis = basal_ss * 3**a  (a=0 a nyugalmi bázis).
+    Akció: a in [-1, 1], a session control módja szerint:
+      control="bolus" (alapértelmezés): bólus = max(0, a) * 15 g / carb_ratio  (U; a<=0: nincs bólus)
+      control="basal": bázis = basal_ss * 3**a  (a=0 a nyugalmi bázis)
 
     Minden reset() új napot sorsol a seed_pool-ból (és új beteget a patients-ből),
     különben az ügynök egyetlen napot tanulna meg. A sorsolás az env saját
@@ -47,6 +52,14 @@ class GlucoEnv(gym.Env):
                          np.sin(angle), np.cos(angle)], dtype=np.float32)
 
     @staticmethod
+    def to_action(obs, action):
+        """Akció [-1, 1] -> a session akciója (bólus U vagy bázis U/perc), a betegre skálázva."""
+        if obs["control"] == "bolus":
+            a = float(np.clip(np.asarray(action).reshape(-1)[0], -1, 1))
+            return max(0.0, a) * BOLUS_ACTION_CARBS_G / obs["carb_ratio"]
+        return GlucoEnv.to_basal(obs["basal_ss"], action)
+
+    @staticmethod
     def to_basal(basal_ss, action):
         """Akció [-1, 1] -> bázis (U/perc) a beteg nyugalmi bázisához viszonyítva."""
         a = float(np.clip(np.asarray(action).reshape(-1)[0], -1, 1))
@@ -62,8 +75,8 @@ class GlucoEnv(gym.Env):
         return self.to_vector(self.session.observation()), {"patient": patient, "seed": day}
 
     def step(self, action):
-        basal = self.to_basal(self.session.basal_ss, action)
-        obs, reward, terminated, truncated, info = self.session.step(basal)
+        obs, reward, terminated, truncated, info = self.session.step(
+            self.to_action(self.session.observation(), action))
         return self.to_vector(obs), reward, terminated, truncated, info
 
 
@@ -80,5 +93,5 @@ def as_policy(model, deterministic=True, vec_normalize=None):
         if vec_normalize is not None:
             vec = vec_normalize.normalize_obs(vec)
         action, _ = model.predict(vec, deterministic=deterministic)
-        return GlucoEnv.to_basal(obs["basal_ss"], action)
+        return GlucoEnv.to_action(obs, action)
     return policy
