@@ -34,6 +34,7 @@ def test_bolus_mapping():
     env = BolusGlucoEnv(
         hours=1,
         max_bolus_units=5.0,
+        action_power=12.0,
     )
 
     assert env.to_bolus_units(
@@ -41,48 +42,32 @@ def test_bolus_mapping():
     ) == pytest.approx(0.0)
 
     assert env.to_bolus_units(
-        np.array([-0.5])
-    ) == pytest.approx(1.25)
-
-    assert env.to_bolus_units(
         np.array([0.0])
-    ) == pytest.approx(2.5)
+    ) == pytest.approx(
+        5.0 * (0.5 ** 12)
+    )
 
     assert env.to_bolus_units(
         np.array([0.5])
-    ) == pytest.approx(3.75)
+    ) == pytest.approx(
+        5.0 * (0.75 ** 12)
+    )
+
+    assert env.to_bolus_units(
+        np.array([0.75])
+    ) == pytest.approx(
+        5.0 * (0.875 ** 12)
+    )
 
     assert env.to_bolus_units(
         np.array([1.0])
     ) == pytest.approx(5.0)
-    assert env.action_space.low[0] == pytest.approx(-1.0)
-    assert env.action_space.high[0] == pytest.approx(1.0)
 
 def test_three_day_session_has_1440_steps_when_not_physically_terminated():
     # A session time-limitje 72 óránál 1440 step. Nem futtatjuk végig, csak a limitet ellenőrizzük.
     s = SimSession("adult#001", seed=0, hours=72)
     assert s.max_steps == 1440
 
-def test_meal_window_last_hour():
-    env = BolusGlucoEnv(
-        hours=1,
-        max_bolus_units=5.0,
-        meal_window_min=60.0,
-    )
-    env.reset()
-
-    # Kezdetben nem volt étkezés.
-    assert not env._meal_in_recent_window()
-
-    # Most volt CHO.
-    env.session.log.append({"cho": 15.0})
-    assert env._meal_in_recent_window()
-
-    # 20 új 3 perces step = 60 perc telt el CHO nélkül.
-    env.session.log.extend(
-        {"cho": 0.0}
-        for _ in range(20)
-    )
 
 
 def test_bump_reward():
@@ -158,23 +143,17 @@ def test_tir_reward():
     assert tir_reward([350.0]) == pytest.approx(-2.0)
 
 
-def test_bolus_window_cap():
+def test_zero_action_gives_tiny_bolus():
     env = BolusGlucoEnv(
         hours=1,
         max_bolus_units=5.0,
-        meal_window_min=60.0,
+        action_power=12.0,
     )
 
-    env.reset()
-
-    env.session.log.append({
-        "cho": 10.0,
-        "bolus": 3.5,
-    })
-
-    assert env._bolus_in_recent_window() == pytest.approx(3.5)
-
-    remaining = (
-        env.max_bolus_units
-        - env._bolus_in_recent_window()
+    bolus = env.to_bolus_units(
+        np.array([0.0])
     )
+
+    assert bolus == pytest.approx(0.001220703125)
+    assert bolus < 0.01
+

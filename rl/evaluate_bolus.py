@@ -18,8 +18,13 @@ def main():
     ap.add_argument("--patient", default="adult#001")
     ap.add_argument("--reward", default="tir", choices=["tir", "risk_diff", "bump"])
     ap.add_argument("--seeds", nargs="+", type=int, default=[200, 201, 202])
-    ap.add_argument("--hours", type=float, default=72.0)
+    ap.add_argument("--hours", type=float, default=168.0)
     ap.add_argument("--max-bolus", type=float, default=5.0)
+    ap.add_argument(
+        "--action-power",
+        type=float,
+        default=12.0,
+    )
     ap.add_argument("--low-limit", type=float, default=54.0)
     ap.add_argument("--high-limit", type=float, default=None)
     ap.add_argument("--no-safety", action="store_true")
@@ -27,11 +32,6 @@ def main():
     ap.add_argument("--failure-dir", default="results/bolus_failures")
     a = ap.parse_args()
 
-    ap.add_argument(
-        "--meal-window-min",
-        type=float,
-        default=60.0,
-    )
 
     model = PPO.load(a.model)
     df = evaluate_bolus_model(
@@ -42,8 +42,7 @@ def main():
         safety=not a.no_safety,
         reward=a.reward,
         max_bolus_units=a.max_bolus,
-        meal_only=True,
-        meal_window_min=a.meal_window_min,
+        action_power=a.action_power,
         low_limit=a.low_limit,
         high_limit=a.high_limit,
         failure_dir=a.failure_dir,

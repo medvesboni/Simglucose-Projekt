@@ -26,8 +26,7 @@ class BolusGlucoEnv(GlucoEnv):
         patients=None,
         seed_pool=None,
         max_bolus_units=5.0,
-        meal_only=True,
-        meal_window_min=60.0,
+        action_power=12.0,
         **kwargs,
     ):
         if max_bolus_units <= 0:
@@ -44,8 +43,13 @@ class BolusGlucoEnv(GlucoEnv):
             **kwargs,
         )
         self.max_bolus_units = float(max_bolus_units)
-        self.meal_only = bool(meal_only)
-        self.meal_window_min = float(meal_window_min)
+        self.action_power = float(action_power)
+
+        if self.max_bolus_units <= 0:
+            raise ValueError("max_bolus_units legyen pozitiv")
+
+        if self.action_power <= 0:
+            raise ValueError("action_power legyen pozitiv")
 
         # PPO action marad [-1, 1].
         # -1 -> 0 U bolus, 1 -> max_bolus_units U bolus  ]
@@ -57,7 +61,18 @@ class BolusGlucoEnv(GlucoEnv):
         )
 
     def to_bolus_units(self, action):
-        """PPO action [-1, 1] -> bolus [0, max_bolus_units] U."""
+        """PPO action [-1, 1] -> bolus [0, max_bolus_units] U.
+
+        Nemlinearis mapping:
+            bolus = max_bolus * ((action + 1) / 2) ** action_power
+
+        action_power=12 mellett kb.:
+            -1.00 -> 0 U
+            0.00 -> 0.0012 U
+            +0.50 -> 0.158 U
+            +0.75 -> 1.01 U
+            +1.00 -> 5 U
+        """
         a = float(
             np.clip(
                 np.asarray(action).reshape(-1)[0],
@@ -66,39 +81,15 @@ class BolusGlucoEnv(GlucoEnv):
             )
         )
 
-        return (a + 1.0) * 0.5 * self.max_bolus_units
+        normalized_action = (a + 1.0) / 2.0
+
+        return (
+            self.max_bolus_units
+            * normalized_action ** self.action_power
+        )
     
-    def _meal_in_recent_window(self):
-        """Volt-e CHO bevitel az elmúlt meal_window_min percben."""
-        steps = max(
-            1,
-            int(np.ceil(
-                self.meal_window_min / self.session.env.sample_time
-            ))
-        )
+    
 
-        recent_rows = self.session.log[-steps:]
-
-        return any(
-            float(row.get("cho", 0.0)) > 0.0
-            for row in recent_rows
-        )
-
-    def _bolus_in_recent_window(self):
-        """Az elmúlt meal_window_min percben beadott bolus összesen, Unitban."""
-        steps = max(
-            1,
-            int(np.ceil(
-                self.meal_window_min / self.session.env.sample_time
-            ))
-        )
-
-        recent_rows = self.session.log[-steps:]
-
-        return sum(
-            float(row.get("bolus", 0.0))
-            for row in recent_rows
-        )
 
     def step(self, action):
         # Az observation a legutóbbi step étkezési információját tartalmazza.
@@ -113,22 +104,10 @@ class BolusGlucoEnv(GlucoEnv):
 
         requested_bolus_units = self.to_bolus_units(action)
 
-        meal_active = obs_before["cho"] > 0.0
-        meal_window_active = self._meal_in_recent_window()
-        recent_bolus_units = self._bolus_in_recent_window()
-
-        remaining_bolus_units = max(
-            0.0,
-            self.max_bolus_units - recent_bolus_units,
-        )
-
-        if self.meal_only and not meal_window_active:
-            bolus_units = 0.0
-        else:
-            bolus_units = min(
-                requested_bolus_units,
-                remaining_bolus_units,
-            )
+        # V3:
+        # nincs meal gate es nincs 60 perces rolling bolus limit.
+        # A PPO minden 3 perces stepben kozvetlenul valaszt bolust.
+        bolus_units = requested_bolus_units
 
         # A simglucose bolust is U/perc rátaként várja.
         bolus_rate = bolus_units / self.session.env.sample_time
@@ -143,14 +122,7 @@ class BolusGlucoEnv(GlucoEnv):
                 "ppo_action": raw_action,
                 "requested_bolus_units": requested_bolus_units,
                 "bolus_units": bolus_units,
-                "recent_bolus_units": recent_bolus_units,
-                "remaining_bolus_units": remaining_bolus_units,
-
-                # éppen az előző stepben volt CHO
-                "meal_active": meal_active,
-
-                # elmúlt 60 percben volt CHO
-                "meal_window_active": meal_window_active,
+                "action_power": self.action_power,
             }
         )
         return self.to_vector(obs), reward, terminated, truncated, info
