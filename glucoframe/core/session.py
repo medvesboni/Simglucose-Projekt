@@ -21,18 +21,31 @@ SAFETY_FORECAST_MIN = 30  # ennyi percre előre becsül a biztonsági réteg
 SAFETY_BG_LIMIT = 80      # mg/dL: ha az előrejelzés ez alá esik, bázis leáll
 RESERVED_SEEDS = (100, 101, 102)   # a közös tesztkészlet seedjei: tanításra tilos
 BASAL_RANGE = 3.0         # tanulható tartomány: basal_ss/3 ... 3*basal_ss
+# Biztonsági plafon: egy lépés bólusa legfeljebb a napi inzulin (TDI) 50%-a. Mérve (2026-11,
+# 130 nap): a standard étkezési bólus egy lépésben legfeljebb a TDI 36%-a, így a baseline-t nem vágja.
+MAX_BOLUS_TDI_FRACTION = 0.5
+CONTROLS = ("bolus", "basal")   # mit szabályoz a megoldás; a másikat a keretrendszer adja
 START_TIME = datetime(2026, 1, 1, 0, 0, 0)   # mindig éjfél (RandomScenario miatt)
 
 PATIENTS = [f"{g}#{i:03d}" for g in ("adolescent", "adult", "child") for i in range(1, 11)]
 
 
 class SimSession:
-    """Egy virtuális beteg egy epizódja: reset() + step(basal)."""
+    """Egy virtuális beteg egy epizódja: reset() + step(action).
+
+    control="bolus" (alapértelmezés): a megoldás a bólust adja (U ebben a lépésben),
+        a keretrendszer a nyugalmi bázist (basal_ss).
+    control="basal": a megoldás a bázist adja (U/perc), a keretrendszer az étkezési bólust
+        (ha hybrid_bolus=True). Ez volt a 0.1.x működés.
+    """
 
     def __init__(self, patient, seed=0, hours=24, meals=None,
-                 reward="risk_diff", safety=True, hybrid_bolus=True):
+                 reward="risk_diff", safety=True, hybrid_bolus=True, control="bolus"):
         if patient not in PATIENTS:
             raise ValueError(f"Ismeretlen beteg: {patient}")
+        if control not in CONTROLS:
+            raise ValueError(f"Ismeretlen control: {control}; lehet: {CONTROLS}")
+        self.control = control
         if meals is not None:   # [(óra, gramm), ...] -> saját forgatókönyv ([] = koplalás)
             scenario = CustomScenario(start_time=START_TIME, scenario=meals)
         else:                   # véletlen napi étkezések, seedelve
@@ -50,6 +63,11 @@ class SimSession:
         self.hybrid_bolus = hybrid_bolus
         self.bb = BBController()
         self.basal_ss = self._steady_state_basal()
+        q = self.bb.quest
+        row = q[q.Name == patient].iloc[0]
+        self.carb_ratio = float(row.CR)          # g szénhidrát / U
+        self.correction_factor = float(row.CF)   # mg/dL / U
+        self.max_bolus = MAX_BOLUS_TDI_FRACTION * float(row.TDI)   # U / lépés
         self.reset()
 
     def _steady_state_basal(self):
@@ -63,6 +81,8 @@ class SimSession:
         self.done = False
         self.last_step = step
         self.cgm_hist = [step.observation.CGM]
+        self.last_basal = self.basal_ss   # induláskor nyugalmi bázison, bólus nélkül (mint az IOB-nál)
+        self.last_bolus = 0.0
         # U / lépés. A beteg nyugalmi állapotból indul, ezért az előzmény is nyugalmi
         # bázissal van feltöltve: az IOB így nem kúszik fel 0-ról az első 4 órában.
         per_step = self.basal_ss * self.env.sample_time
@@ -91,39 +111,72 @@ class SimSession:
             "cho": float(info.get("meal", 0.0) * self.env.sample_time),  # g ebben a lépésben
             "minute_of_day": int(self.env.time.hour * 60 + self.env.time.minute),
             "basal_ss": self.basal_ss,
+            "control": self.control,                       # mit ad vissza a policy
+            "carb_ratio": self.carb_ratio,                 # g/U, a pumpa beállítása
+            "correction_factor": self.correction_factor,   # mg/dL / U
+            # Az előző lépésben ténylegesen beadott inzulin, a biztonsági réteg UTÁN.
+            "last_basal": float(self.last_basal),          # U/perc
+            "last_bolus": float(self.last_bolus),          # U
         }
 
-    def _safety(self, basal):
-        triggered = False
-        basal = min(basal, MAX_BASAL_FACTOR * self.basal_ss)
+    def _forecast_low(self):
         # Kétpontos meredekség. Mérve (2026-10): 4-6 pontos simítás nem csökkenti a
         # leállások számát, mert azok nem zajból, hanem valódi étkezés utáni esésből jönnek.
-        if len(self.cgm_hist) >= 2:
-            slope = (self.cgm_hist[-1] - self.cgm_hist[-2]) / self.env.sample_time
-            if self.cgm_hist[-1] + slope * SAFETY_FORECAST_MIN < SAFETY_BG_LIMIT:   # lineáris előrejelzés
-                basal, triggered = 0.0, True
-        return basal, triggered
+        if len(self.cgm_hist) < 2:
+            return False
+        slope = (self.cgm_hist[-1] - self.cgm_hist[-2]) / self.env.sample_time
+        return self.cgm_hist[-1] + slope * SAFETY_FORECAST_MIN < SAFETY_BG_LIMIT   # lineáris előrejelzés
 
-    def step(self, basal):
-        """basal: U/perc. Visszaad: (obs, reward, terminated, truncated, info)."""
+    def _safety(self, basal, bolus_units=0.0):
+        """Plafonok, és várható hipónál nincs bázis. Bólus U-ban.
+
+        A bólust várható hipónál sem tiltja: mérve (2026-11) a standard étkezési bólus
+        letiltása 98,4%-ról 83,1%-ra rontotta a TIR-t, mert az étkezés gyakran még csökkenő
+        glükóznál kezdődik, és a kimaradt bólust később senki nem adja be.
+        """
+        basal = min(basal, MAX_BASAL_FACTOR * self.basal_ss)
+        bolus_units = min(bolus_units, self.max_bolus)
+        if self._forecast_low():
+            return 0.0, bolus_units, True
+        return basal, bolus_units, False
+
+    @staticmethod
+    def _checked(value, name):
+        value = float(value)
+        if not math.isfinite(value):   # hibás policy ne tűnjön el csendben
+            raise ValueError(f"A {name} nem véges szám: {value}")
+        return max(0.0, value)         # a pumpa sem tud negatívat adni
+
+    def step(self, action):
+        """action: control="bolus" -> bólus U-ban ebben a lépésben; control="basal" -> bázis U/percben.
+
+        Visszaad: (obs, reward, terminated, truncated, info).
+        """
         if self.done:   # az időkorlát közös szabály: a mérőszámok csak így összevethetők
             raise RuntimeError("Az epizód véget ért, előbb reset() kell")
-        basal = float(basal)
-        if not math.isfinite(basal):   # hibás policy ne tűnjön el csendben
-            raise ValueError(f"A bázis nem véges szám: {basal}")
-        basal = max(0.0, basal)        # a pumpa sem tud negatívat adni
-        prev = self.last_step
-        bolus = 0.0
-        if self.hybrid_bolus:   # étkezési bolus a basal-bolus szabályból
-            bolus = self.bb.policy(prev.observation, prev.reward, prev.done, **prev.info).bolus
+        dt = self.env.sample_time
         triggered = False
-        if self.safety:
-            basal, triggered = self._safety(basal)
+        if self.control == "bolus":
+            bolus_units = self._checked(action, "bólus")
+            basal = self.basal_ss                       # a keretrendszer adja a bázist
+            if self.safety:
+                basal, bolus_units, triggered = self._safety(basal, bolus_units)
+            bolus = bolus_units / dt                    # a szimulátor U/perc sebességet vár
+        else:
+            basal = self._checked(action, "bázis")
+            bolus = 0.0
+            if self.hybrid_bolus:   # étkezési bolus a basal-bolus szabályból (U/perc)
+                prev = self.last_step
+                bolus = self.bb.policy(prev.observation, prev.reward, prev.done, **prev.info).bolus
+            if self.safety:     # a keretrendszer bólusához (0.1.x működés) a réteg nem nyúl
+                basal, _, triggered = self._safety(basal)
         step = self.env.step(Action(basal=basal, bolus=bolus),
                              reward_fun=self.reward_fun)
         self.t += 1
         self.last_step = step
         self.cgm_hist.append(step.observation.CGM)
+        self.last_basal = basal
+        self.last_bolus = bolus * dt
         self.insulin_hist.append((basal + bolus) * self.env.sample_time)
         self.log.append({
             "time": step.info["time"].isoformat(), "bg": step.info["bg"],
@@ -147,16 +200,18 @@ class SimSession:
 
 
 def run_episode(session, policy, decision_every=1):
-    """Egy teljes epizód: policy(obs) -> bázis (U/perc).
+    """Egy teljes epizód: policy(obs) -> akció (bólus U, vagy bázis U/perc, a session.control szerint).
 
-    decision_every: ennyi lépésenként dönt újra a policy (pl. LLM: 10 = 30 perc),
-    közben az utolsó bázist tartja.
+    decision_every: ennyi lépésenként dönt újra a policy (pl. LLM: 10 = 30 perc).
+    Közben bázisnál az utolsó értéket tartja, bólusnál 0-t ad (egy bólust nem ismétlünk meg).
     """
     obs = session.reset()
-    basal = None
+    action = None
     while True:
         if session.t % decision_every == 0:
-            basal = policy(obs)
-        obs, _, terminated, truncated, _ = session.step(basal)
+            action = policy(obs)
+        elif session.control == "bolus":
+            action = 0.0
+        obs, _, terminated, truncated, _ = session.step(action)
         if terminated or truncated:
             return

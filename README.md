@@ -3,10 +3,14 @@
 Shared framework for comparing blood glucose controllers for Type 1 diabetes in simulation
 (Óbuda University, NIK group project). It wraps [simglucose](https://github.com/jxx123/simglucose)
 so that every solution — RL, neural network, LLM — runs under identical conditions: same patients,
-same seeds, same meals, same meal bolus, same safety layer, same metrics.
+same seeds, same meals, same basal insulin, same safety layer, same metrics.
 
-A solution only decides one number every 3 minutes: the **basal insulin rate in U/min**.
-The framework does the rest.
+A solution only decides one number every 3 minutes: the **bolus in units (U)** to give now.
+The framework gives the patient's steady basal insulin and does the rest.
+
+> **Changed in 0.2.0:** solutions used to control basal while the framework gave the meal bolus.
+> Now it is the other way round. The old mode is still available with `control="basal"`.
+> What changed and how to migrate: [docs/BOLUS_CONTROL.md](docs/BOLUS_CONTROL.md).
 
 For a detailed explanation of how it works and a step-by-step testing guide, see
 [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) (magyarul: [docs/HOGYAN_MUKODIK.md](docs/HOGYAN_MUKODIK.md)).
@@ -21,7 +25,7 @@ cd Simglucose-Projekt
 python -m venv .venv
 .venv\Scripts\activate            # Linux/macOS: source .venv/bin/activate
 pip install -e .                  # RL teammate: pip install -e .[rl]
-python -m pytest -q               # 23 passed, 1 skipped (27 passed with .[rl])
+python -m pytest -q               # 30 passed, 1 skipped (34 passed with .[rl])
 ```
 
 > **Do not `pip install stable-baselines3` (or torch) on its own.** It upgrades setuptools to 81+,
@@ -36,12 +40,14 @@ Keep the virtual environment outside OneDrive/Dropbox folders if you can.
 ```python
 from glucoframe.core.session import SimSession
 
-s = SimSession("adult#001", seed=0, hours=24)
+from glucoframe.policies import meal_bolus
+
+s = SimSession("adult#001", seed=0, hours=24)  # control="bolus" is the default
 obs = s.reset()
 done = False
 while not done:
-    basal = obs["basal_ss"]                    # your controller goes here (U/min)
-    obs, reward, terminated, truncated, info = s.step(basal)
+    bolus = meal_bolus(obs)                    # your controller goes here (U in this step)
+    obs, reward, terminated, truncated, info = s.step(bolus)
     done = terminated or truncated
 
 print(s.metrics())                             # TIR, TBR70, TBR54, TAR180, TAR250, mean_bg, CV, LBGI, HBGI, RI
@@ -59,22 +65,33 @@ One step is 3 minutes; one day is 480 steps. After the episode ends, `step()` ra
 | `cho` | g | carbs eaten during the last step (meal signal) |
 | `minute_of_day` | 0–1439 | simulated clock |
 | `basal_ss` | U/min | this patient's steady-state basal (adult#001 ≈ 0.0211) |
+| `control` | | `"bolus"` (default) or `"basal"`: what the policy returns |
+| `carb_ratio` | g/U | grams of carbohydrate covered by 1 U (adult#001: 10) |
+| `correction_factor` | mg/dL per U | glucose drop from 1 U of correction (adult#001: 8.8) |
+| `last_basal` | U/min | basal actually delivered in the last step, after the safety layer |
+| `last_bolus` | U | bolus actually delivered in the last step |
 
 ### What the framework does for you
 
-- **Meal bolus** (hybrid loop): given automatically by simglucose's basal-bolus rule. You control basal only.
-- **Safety layer** (on by default): caps basal at 5 × `basal_ss` and suspends it when a linear
-  30-minute CGM forecast falls under 80 mg/dL. Switch off with `safety=False`; final results are reported both ways.
-- **Input checks**: negative basal becomes 0; NaN or infinity raises `ValueError`.
+- **Basal insulin**: the patient's steady-state basal, `basal_ss`, every step. You control the bolus only.
+- **Safety layer** (on by default): caps a single bolus at 50% of the patient's total daily insulin,
+  caps basal at 5 × `basal_ss`, and suspends basal when a linear 30-minute CGM forecast falls under
+  80 mg/dL. It does not block boluses. Switch off with `safety=False`; final results are reported both ways.
+- **Input checks**: a negative bolus becomes 0; NaN or infinity raises `ValueError`.
+- **`control="basal"`** restores the 0.1.x setup: you return basal in U/min and the framework gives
+  the meal bolus.
 
 ## The policy interface
 
 Every solution is, in the end, one function:
 
 ```python
-def policy(obs: dict) -> float:    # basal in U/min
-    return obs["basal_ss"]
+def policy(obs: dict) -> float:    # bolus in U for this step (control="basal": basal in U/min)
+    return 0.0
 ```
+
+`glucoframe.policies.meal_bolus(obs)` is the standard rule (carbs / carb ratio, plus a correction
+above 150 mg/dL); `glucoframe.policies:steady` is the baseline in either mode.
 
 Score it on the fixed test set (10 adults × seeds 100–102 × 24 h):
 
@@ -82,7 +99,10 @@ Score it on the fixed test set (10 adults × seeds 100–102 × 24 h):
 python -m glucoframe.evaluate my_package.my_module:policy --name my-solution --out results/mine.csv
 python -m glucoframe.evaluate my_package.my_module:policy --name my-solution --no-safety --out results/mine_nosafety.csv
 python -m glucoframe.evaluate my_package.my_module:policy --name llm --decision-every 10   # decide every 30 min
+python -m glucoframe.evaluate my_package.my_module:policy --name old --control basal       # a basal policy
 ```
+
+With `--decision-every`, a basal is held between decisions but a bolus is given once (0 in between).
 
 **Seeds 100, 101 and 102 are reserved for this evaluator. Never train or tune on them.**
 `GlucoEnv` and `baseline.py` refuse them.
@@ -103,8 +123,9 @@ model.save("models/ppo")
 policy = as_policy(model)          # -> policy(obs), usable with glucoframe.evaluate
 ```
 
-- **Action**: one number in [-1, 1], mapped to `basal = basal_ss * 3 ** a`. So 0 is the patient's own
-  basal, -1 a third of it, +1 three times it.
+- **Action**: one number `a` in [-1, 1], mapped to `bolus = max(0, a) × 15 g / carb_ratio` (U).
+  So `a ≤ 0` gives no bolus and `a = 1` the bolus for 15 g of carbs, the most eaten in one step.
+  With `control="basal"`: `basal = basal_ss * 3 ** a`.
 - **Observation**: 24 floats — `cgm_history / 100` (20), `iob`, `cho / 10`, `sin` and `cos` of the time of day.
 - **Days**: each `reset()` draws a seed from `seed_pool` (default 0–99) and a patient from `patients`.
   `seed=` (or `reset(seed=...)`) seeds that draw, so a whole training run is reproducible from one number.
@@ -140,8 +161,9 @@ python -m glucoframe.baseline --out data/baseline.csv                           
 python -m glucoframe.baseline --explore --seeds 0 1 2 3 4 5 6 7 8 9 --out data/explore.csv
 ```
 
-`--explore` draws a random basal between `basal_ss / 3` and `3 × basal_ss` every 30 minutes with the
-safety layer off, so the data shows what bad dosing does. CSV columns:
+`--explore` scales the standard meal bolus by a random factor between 1/3 and 3, redrawn every
+30 minutes, with the safety layer off, so the data shows what under- and over-bolusing does
+(`--control basal`: random basal instead). CSV columns:
 `time, bg, cgm, cho, basal, bolus, reward, risk, safety_triggered, iob, patient, seed, controller`
 (`basal` in U/min; `bolus` and `cho` are per-step totals in U and g).
 
@@ -155,7 +177,7 @@ uvicorn glucoframe.api.main:app --port 8000 --workers 1      # Swagger UI at htt
 from glucoframe.client import GlucoClient
 
 client = GlucoClient("http://localhost:8000")
-metrics = client.run_episode(lambda obs: obs["basal_ss"], patient="adult#001", seed=0)
+metrics = client.run_episode(lambda obs: 0.0, patient="adult#001", seed=0)   # step body: {"bolus": U}
 ```
 
 Sessions live in server memory, so run exactly one worker. The API and client get their own
@@ -186,7 +208,7 @@ glucoframe/
   client.py          GlucoClient
   baseline.py        baseline + explore CSV generator
   evaluate.py        common evaluator on the fixed test set
-  policies.py        reference policies: steady, zero
+  policies.py        reference policies: meal_bolus, steady, zero
 tests/               pytest suite
 first_sim.py         raw simglucose example without glucoframe
 ```

@@ -2,7 +2,7 @@
 
 Context file for Claude Code. It captures the project's purpose, the current state of the code, the contracts other team members depend on, and the domain facts that are easy to get wrong. Read it fully before changing anything.
 
-State as of **2026-10-09**, framework **v0.1** released. The code is a working, tested prototype (not yet a polished release). Code comments are in Hungarian; this file is in English. Respond in whatever language the user writes in.
+State as of **2026-11-11**, framework **v0.2.0** on branch `feature/bolus-control` (solutions control the **bolus**; see §4.0). Last release tag: v0.1. The code is a working, tested prototype (not yet a polished release). Code comments are in Hungarian; this file is in English. Respond in whatever language the user writes in.
 
 ---
 
@@ -18,12 +18,12 @@ State as of **2026-10-09**, framework **v0.1** released. The code is a working, 
 
 | Role | Owner | What they build |
 |---|---|---|
-| **Framework ("glucoframe")** | **Boni (the user)** | The shared layer every solution calls: simulation sessions, hybrid bolus, safety layer, rewards, metrics, REST API, Python client, Gymnasium adapter, baseline/data generation, common evaluator |
+| **Framework ("glucoframe")** | **Boni (the user)** | The shared layer every solution calls: simulation sessions, steady basal / control modes, safety layer, rewards, metrics, REST API, Python client, Gymnasium adapter, baseline/data generation, common evaluator |
 | RL solution | teammate | PPO agent (stable-baselines3) trained on `GlucoEnv`; the only solution that learns from the reward |
 | Neural network solution | teammate | Supervised model trained on framework-generated CSV data. Recommended: glucose **predictor** (BG in 30 min) + simple dosing rule. *Not* behavior cloning (see §7) |
 | LLM solution | teammate | LLM picks a basal multiplier every 30 min. Does not learn from reward (in-context only). Recommended: local Ollama model (see §7) |
 
-**The point of glucoframe:** all three solutions run under *identical* conditions (same patients, same seeds, same meals, same hybrid bolus, same safety layer, same metrics), so they can be compared in one results table against the basal-bolus baseline.
+**The point of glucoframe:** all three solutions run under *identical* conditions (same patients, same seeds, same meals, same framework-given basal, same safety layer, same metrics), so they can be compared in one results table against the basal-bolus baseline.
 
 ---
 
@@ -39,7 +39,7 @@ LLM solution ─► client.py ──HTTP/JSON──► api/main.py ────�
                                                          simglucose
 ```
 
-**Layering rule:** `core/` knows nothing about the API or adapters. Every shared rule (hybrid bolus, safety, time limit, logging) lives in `core/session.py` so no solution can bypass it. The API is a thin wrapper.
+**Layering rule:** `core/` knows nothing about the API or adapters. Every shared rule (framework-given insulin, safety, time limit, logging) lives in `core/session.py` so no solution can bypass it. The API is a thin wrapper.
 
 **Why core-first, not API-only:** the RL teammate needs in-process access for parallel envs (`SubprocVecEnv`). HTTP overhead is small anyway (measured: one simulated day 6.5 s in-process vs 7.2 s over HTTP); the simulator itself (~13 ms/step) is the bottleneck.
 
@@ -54,7 +54,7 @@ glucoframe/
   __init__.py
   core/
     __init__.py
-    session.py     # SimSession: reset()/step(basal), hybrid bolus, safety, IOB, log, metrics
+    session.py     # SimSession: reset()/step(action), control modes, safety, IOB, log, metrics
     rewards.py     # REWARDS = {"risk_diff": simglucose default, "tir": +1 / -1 / -5}
     metrics.py     # glucose_metrics(bg) -> TIR, TBR70, TBR54, TAR180, TAR250, mean_bg, CV, LBGI, HBGI, RI
   api/
@@ -66,7 +66,7 @@ glucoframe/
   evaluate.py      # CLI: common evaluator, policy "module:function" on fixed test set
   policies.py      # reference policies: steady (baseline), zero (sanity check)
 tests/
-  test_session.py  # 13 tests: core rules, safety, hybrid bolus, IOB, finished-episode guard, API, client, baseline CLI
+  test_session.py  # 19 tests: core rules, safety, both control modes, mode equivalence, IOB, finished-episode guard, API, client, baseline CLI
   test_gym_env.py  # 8 tests: new day per reset, reproducibility, unseeded envs differ, pools, reserved seeds, gymnasium checker, as_policy (+VecNormalize)
   test_metrics.py  # 2 tests: metrics on a known series, tir reward
   test_rl_integration.py  # 4 tests, skipped without SB3: check_env, parallel envs differ, make_vec_env seed, PPO -> evaluate
@@ -89,12 +89,21 @@ Repo: https://github.com/medvesboni/Simglucose-Projekt (private). Released: tag 
 
 Any change here needs a version bump (v0.x tag) and a note to the team.
 
+### 4.0 Control mode (breaking change in 0.2.0)
+
+- `control="bolus"` (**default since 0.2.0**): the policy returns a **bolus in U for this step**; the framework gives `basal_ss` every step. Requested by the user on 2026-11-11 after a team discussion ("the framework should change the opposite"); the user was not certain of the exact agreement, so confirm with the team before relying on it further.
+- `control="basal"`: the 0.1.x setup — policy returns basal U/min, framework gives the `BBController` meal bolus (if `hybrid_bolus`). Verified byte-identical to 0.1.1 (baseline, explore, evaluator, API, `GlucoEnv`).
+- `policies.steady` gives the identical day in both modes (tested); `policies.meal_bolus(obs)` is the `BBController` formula in units: `cho/CR + (cgm > 150)·(cgm − 140)/CF`, only while `cho > 0`.
+- Safety in bolus mode: bolus capped at `MAX_BOLUS_TDI_FRACTION` = 50% of the patient's TDI per step (standard bolus peaks at 36% over 130 measured days); basal cap and suspend as before. **Boluses are not blocked** on a low forecast: measured, blocking the standard meal bolus dropped TIR 98.4% → 83.1% (meals often start while glucose is still falling, and the skipped bolus is never given). In basal mode the framework's bolus is untouched, as before.
+- `run_episode` with `decision_every > 1`: basal is held between decisions, **bolus is 0** between decisions (never repeated).
+- Full write-up: `docs/BOLUS_CONTROL.md`.
+
 ### 4.1 `SimSession` (core)
 
 ```python
-SimSession(patient, seed=0, hours=24, meals=None, reward="risk_diff", safety=True, hybrid_bolus=True)
+SimSession(patient, seed=0, hours=24, meals=None, reward="risk_diff", safety=True, hybrid_bolus=True, control="bolus")
 obs = s.reset()
-obs, reward, terminated, truncated, info = s.step(basal)   # basal in U/min
+obs, reward, terminated, truncated, info = s.step(action)  # bolus U (control=bolus) or basal U/min (control=basal)
 s.history() -> pandas.DataFrame ; s.metrics() -> dict ; s.basal_ss ; s.t (step counter)
 s.observation() -> dict                                    # current obs without stepping
 run_episode(session, policy, decision_every=1)             # module-level; used by baseline.py and evaluate.py
@@ -117,16 +126,20 @@ run_episode(session, policy, decision_every=1)             # module-level; used 
 | `cho` | g | carbs consumed during the last step (meal announcement signal) |
 | `minute_of_day` | 0–1439 | simulated clock |
 | `basal_ss` | U/min | patient's steady-state basal = `u2ss * BW / 6000` (adult#001 ≈ 0.0211) |
+| `control` | str | `"bolus"` or `"basal"` (0.2.0) |
+| `carb_ratio`, `correction_factor` | g/U, mg/dL/U | from simglucose `Quest.csv` (adult#001: 10, 8.77) (0.2.0) |
+| `last_basal` | U/min | basal delivered in the last step, after safety; `basal_ss` after reset (0.2.0) |
+| `last_bolus` | U | bolus delivered in the last step, after the cap; 0 after reset (0.2.0) |
 
 ### 4.3 Policy interface (used by `evaluate.py` and `client.run_episode`)
 
 ```python
-def policy(obs: dict) -> float:   # returns basal in U/min
+def policy(obs: dict) -> float:   # bolus in U (control=bolus) or basal in U/min (control=basal)
 ```
 
 ### 4.4 `GlucoEnv` (RL)
 
-- Action: `Box(-1, 1, (1,))`, mapped as `basal = basal_ss * 3 ** a` → range [basal_ss/3, 3·basal_ss], `a = 0` = steady-state basal.
+- Action: `Box(-1, 1, (1,))`. Bolus mode (default): `bolus = max(0, a) · 15 g / carb_ratio` U (`BOLUS_ACTION_CARBS_G`; a ≤ 0 = no bolus). Basal mode: `basal = basal_ss * 3 ** a` → [basal_ss/3, 3·basal_ss]. `GlucoEnv.to_action(obs, a)` does the mapping; `to_basal` kept.
 - Observation vector (24 floats): `cgm_history/100` (20), `iob`, `cho/10`, `sin(t)`, `cos(t)`.
 - Passes SB3 `check_env`; short PPO run works (~16 ms/step).
 - `GlucoEnv(patient, seed=None, hours=24, patients=None, seed_pool=None, **session_kwargs)`. Every `reset()` draws a day from `seed_pool` (default 0–99) and a patient from `patients` (default `[patient]`) using the env's `np_random`; `seed` / `reset(seed=k)` seed that draw (they do **not** select day k). Fixed day: `seed_pool=[k]`. Reserved seeds in the pool → `ValueError`. `reset()` info = `{"patient", "seed"}`.
@@ -142,7 +155,7 @@ def policy(obs: dict) -> float:   # returns basal in U/min
 | GET | `/patients` | 30 names: `adolescent#001…010`, `adult#001…010`, `child#001…010` |
 | POST | `/sessions` | `CreateSession` (same fields as `SimSession`) → `{"session_id", "observation"}`; unknown patient → 422 |
 | POST | `/sessions/{id}/reset` | `{"observation"}` |
-| POST | `/sessions/{id}/step` | `{"basal": float >= 0}` → `{"observation","reward","terminated","truncated","info"}`; negative → 422 |
+| POST | `/sessions/{id}/step` | `{"bolus": float >= 0}` (or `{"basal": …}` for a `control="basal"` session; wrong field → 422) → `{"observation","reward","terminated","truncated","info"}`; negative → 422 |
 | GET | `/sessions/{id}/metrics` | metrics dict |
 | GET | `/sessions/{id}/history` | CSV text |
 | DELETE | `/sessions/{id}` | `{"deleted"}` |
@@ -165,7 +178,7 @@ Sessions live in process memory → **single worker only**; unknown id → 404.
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -e .                           # RL: pip install -e .[rl]   (never install SB3/torch on its own, see §6.1)
-python -m pytest -q                        # 23 passed + 1 skipped, ~10 s (27 passed with .[rl], ~25 s)
+python -m pytest -q                        # 30 passed + 1 skipped (34 passed with .[rl], ~35 s)
 python first_sim.py                        # raw simglucose sanity check
 uvicorn glucoframe.api.main:app --port 8000 --workers 1
 python -m glucoframe.baseline --out data/baseline.csv                       # 10 adults × seeds 0,1,2
@@ -212,9 +225,9 @@ The baseline is strong. Expect all three AI solutions to be worse; that is accep
 
 | Decision | Choice | Reason |
 |---|---|---|
-| Loop type | **Hybrid**: meal bolus from simglucose `BBController`, solutions control basal only | Fully closed loop (no meal info) is too hard for a semester; commercial systems are hybrid. *Pending explicit mentor confirmation.* |
+| Loop type | **Solutions control the bolus; framework gives steady basal** (0.2.0). Before: hybrid, meal bolus from `BBController`, solutions control basal (still available as `control="basal"`) | Fully closed loop (no meal info) is too hard for a semester; commercial systems are hybrid. *Pending explicit mentor confirmation.* |
 | Safety layer | In core, on by default, switchable; results reported **with and without** | Keeps degenerate policies from crashing demos; reporting both shows what the layer hides |
-| Safety rule | basal cap 5 × `basal_ss`; suspend basal if linear 30-min CGM forecast < 80 mg/dL | Simple, explainable |
+| Safety rule | basal cap 5 × `basal_ss`; suspend basal if linear 30-min CGM forecast < 80 mg/dL; bolus cap 50% TDI per step, never blocked | Simple, explainable |
 | Primary metrics | Clinical (TIR, TBR, TAR, CV, LBGI/HBGI), not reward | Only RL learns from reward; targets from the 2019 international CGM consensus (TIR > 70%, TBR<70 < 4%, TBR<54 < 1%, TAR>180 < 25%, CV ≤ 36%) |
 | Patients | Train on 1 adult first, evaluate on 10 adults | Fast iteration; children/adolescents are harder and out of scope |
 | NN approach | Predictor (BG +30 min) + dosing rule, trained on `--explore` data | Behavior cloning is pointless: the baseline basal is constant, so a cloned net learns a constant |
