@@ -16,19 +16,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--patient", default="adult#001")
-    ap.add_argument("--reward", default="tir", choices=["tir", "risk_diff", "bump"])
+    ap.add_argument("--reward", default="bump", choices=["tir", "risk_diff", "bump"])
     ap.add_argument("--seeds", nargs="+", type=int, default=[200, 201, 202])
     ap.add_argument("--hours", type=float, default=168.0)
     ap.add_argument("--max-bolus", type=float, default=5.0)
     ap.add_argument(
         "--action-power",
         type=float,
-        default=12.0,
+        default=10.0,
     )
     ap.add_argument("--low-limit", type=float, default=54.0)
     ap.add_argument("--high-limit", type=float, default=None)
     ap.add_argument("--no-safety", action="store_true")
-    ap.add_argument("--out", default="results/bolus_long.csv")
+    ap.add_argument("--out", default="results/bolus_long.csv", help="Validation CSV kimeneti fajl neve")
     ap.add_argument("--failure-dir", default="results/bolus_failures")
     a = ap.parse_args()
 

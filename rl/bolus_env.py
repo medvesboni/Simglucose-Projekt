@@ -5,7 +5,6 @@ MVP (2026-11):
 - az automatikus BBController bolus ki van kapcsolva
 - PPO action <= 0 -> 0 U bolus
 - PPO action (0, 1] -> lineárisan 0..max_bolus_units U
-- alapból akkor enged bolust, ha az elmúlt meal_window_min percben volt CHO bevitel
 
 A simglucose belül U/perc rátát vár bolushoz is, ezért a step bolus-mennyiségét
 elosztjuk a sample_time-mal.
