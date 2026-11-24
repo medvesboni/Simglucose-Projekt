@@ -1,5 +1,6 @@
 import math
 from datetime import datetime
+from functools import lru_cache
 
 import pandas as pd
 from simglucose.actuator.pump import InsulinPump
@@ -25,6 +26,34 @@ START_TIME = datetime(2026, 1, 1, 0, 0, 0)   # mindig éjfél (RandomScenario mi
 
 PATIENTS = [f"{g}#{i:03d}" for g in ("adolescent", "adult", "child") for i in range(1, 11)]
 
+@lru_cache(maxsize=None)
+def patient_weight(patient):
+    p = BBController().patient_params
+    return float(
+        p[p.Name == patient].iloc[0].BW
+    )
+
+
+def snap_meals(meals):
+    by_minute = {}
+
+    for hour, grams in meals:
+        minute = int(
+            round(float(hour) * 60)
+        )
+
+        by_minute[minute] = (
+            by_minute.get(minute, 0.0)
+            + float(grams)
+        )
+
+    snapped = [
+        (minute / 60.0, grams)
+        for minute, grams
+        in sorted(by_minute.items())
+    ]
+
+    return snapped or [(0.0, 0.0)]
 
 class SimSession:
     """Egy virtuális beteg egy epizódja: reset() + step(basal)."""
@@ -34,7 +63,10 @@ class SimSession:
         if patient not in PATIENTS:
             raise ValueError(f"Ismeretlen beteg: {patient}")
         if meals is not None:   # [(óra, gramm), ...] -> saját forgatókönyv ([] = koplalás)
-            scenario = CustomScenario(start_time=START_TIME, scenario=meals)
+            scenario = CustomScenario(
+            start_time=START_TIME,
+            scenario=snap_meals(meals),
+        )
         else:                   # véletlen napi étkezések, seedelve
             scenario = RandomScenario(start_time=START_TIME, seed=seed)
         self.env = T1DSimEnv(

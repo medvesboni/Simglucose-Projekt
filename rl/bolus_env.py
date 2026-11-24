@@ -1,22 +1,19 @@
 """PPO környezet, ahol az RL a bolust vezérli, a basal pedig fix.
 
-MVP (2026-11):
-- basal = basal_ss minden lépésben (a safety szükség esetén felfüggesztheti)
-- az automatikus BBController bolus ki van kapcsolva
-- PPO action <= 0 -> 0 U bolus
-- PPO action (0, 1] -> lineárisan 0..max_bolus_units U
-
-A simglucose belül U/perc rátát vár bolushoz is, ezért a step bolus-mennyiségét
-elosztjuk a sample_time-mal.
+- basal = basal_ss
+- automatikus BBController bolus kikapcsolva
+- PPO 3 percenként választ bolust
+- action [-1, 1]
+- nemlineáris action -> bolus mapping
+- opcionális custom meal generator
 """
+
 import numpy as np
 
 from glucoframe.gym_env import GlucoEnv
 
 
 class BolusGlucoEnv(GlucoEnv):
-    """GlucoEnv-variáns fix basallal és PPO által választott bolussal."""
-
     def __init__(
         self,
         patient="adult#001",
@@ -25,103 +22,137 @@ class BolusGlucoEnv(GlucoEnv):
         patients=None,
         seed_pool=None,
         max_bolus_units=5.0,
-        action_power=12.0,
+        action_power=10.0,
+        meal_generator=None,
         **kwargs,
     ):
         if max_bolus_units <= 0:
-            raise ValueError("max_bolus_units legyen pozitív")
+            raise ValueError(
+                "max_bolus_units legyen pozitiv"
+            )
 
-        # Ebben a környezetben a framework nem ad automatikus meal bolust.
+        if action_power <= 0:
+            raise ValueError(
+                "action_power legyen pozitiv"
+            )
+
+        # Az automatikus BBController bolust kikapcsoljuk.
         kwargs["hybrid_bolus"] = False
+
         super().__init__(
             patient=patient,
             seed=seed,
             hours=hours,
             patients=patients,
             seed_pool=seed_pool,
+
+            # EZ KELL A CUSTOM MEALHEZ.
+            meal_generator=meal_generator,
+
             **kwargs,
         )
-        self.max_bolus_units = float(max_bolus_units)
-        self.action_power = float(action_power)
 
-        if self.max_bolus_units <= 0:
-            raise ValueError("max_bolus_units legyen pozitiv")
-
-        if self.action_power <= 0:
-            raise ValueError("action_power legyen pozitiv")
-
-        # PPO action marad [-1, 1].
-        # -1 -> 0 U bolus, 1 -> max_bolus_units U bolus  ]
-        self.action_space = self.action_space.__class__(
-            low=-1.0,
-            high=1.0,
-            shape=(1,),
-            dtype=np.float32,
+        self.max_bolus_units = float(
+            max_bolus_units
         )
 
-    def to_bolus_units(self, action):
-        """PPO action [-1, 1] -> bolus [0, max_bolus_units] U.
+        self.action_power = float(
+            action_power
+        )
 
-        Nemlinearis mapping:
-            bolus = max_bolus * ((action + 1) / 2) ** action_power
+        self.action_space = (
+            self.action_space.__class__(
+                low=-1.0,
+                high=1.0,
+                shape=(1,),
+                dtype=np.float32,
+            )
+        )
 
-        action_power=12 mellett kb.:
-            -1.00 -> 0 U
-            0.00 -> 0.0012 U
-            +0.50 -> 0.158 U
-            +0.75 -> 1.01 U
-            +1.00 -> 5 U
-        """
+    def to_bolus_units(
+        self,
+        action,
+    ):
         a = float(
             np.clip(
-                np.asarray(action).reshape(-1)[0],
+                np.asarray(action)
+                .reshape(-1)[0],
                 -1.0,
                 1.0,
             )
         )
 
-        normalized_action = (a + 1.0) / 2.0
+        normalized_action = (
+            a + 1.0
+        ) / 2.0
 
         return (
             self.max_bolus_units
-            * normalized_action ** self.action_power
+            * normalized_action
+            ** self.action_power
         )
-    
-    
 
-
-    def step(self, action):
-        # Az observation a legutóbbi step étkezési információját tartalmazza.
-        obs_before = self.session.observation()
+    def step(
+        self,
+        action,
+    ):
         raw_action = float(
             np.clip(
-                np.asarray(action).reshape(-1)[0],
+                np.asarray(action)
+                .reshape(-1)[0],
                 -1.0,
                 1.0,
             )
         )
 
-        requested_bolus_units = self.to_bolus_units(action)
+        requested_bolus_units = (
+            self.to_bolus_units(
+                action
+            )
+        )
 
-        # V3:
-        # nincs meal gate es nincs 60 perces rolling bolus limit.
-        # A PPO minden 3 perces stepben kozvetlenul valaszt bolust.
-        bolus_units = requested_bolus_units
+        bolus_units = (
+            requested_bolus_units
+        )
 
-        # A simglucose bolust is U/perc rátaként várja.
-        bolus_rate = bolus_units / self.session.env.sample_time
+        bolus_rate = (
+            bolus_units
+            / self.session.env.sample_time
+        )
 
-        obs, reward, terminated, truncated, info = self.session.step(
+        (
+            obs,
+            reward,
+            terminated,
+            truncated,
+            info,
+        ) = self.session.step(
             self.session.basal_ss,
             bolus=bolus_rate,
         )
+
         info = dict(info)
+
         info.update(
             {
-                "ppo_action": raw_action,
-                "requested_bolus_units": requested_bolus_units,
-                "bolus_units": bolus_units,
-                "action_power": self.action_power,
+                "ppo_action":
+                    raw_action,
+
+                "requested_bolus_units":
+                    requested_bolus_units,
+
+                "bolus_units":
+                    bolus_units,
+
+                "action_power":
+                    self.action_power,
             }
         )
-        return self.to_vector(obs), reward, terminated, truncated, info
+
+        return (
+            self.to_vector(obs),
+            reward,
+            terminated,
+            truncated,
+            info,
+        )

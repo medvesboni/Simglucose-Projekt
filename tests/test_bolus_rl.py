@@ -1,6 +1,8 @@
 import numpy as np
 import pytest
 
+from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
+
 from glucoframe.core.session import SimSession
 from glucoframe.core.rewards import (bump_reward, bump_hypo_pen, tir_reward)
 
@@ -157,3 +159,67 @@ def test_zero_action_gives_tiny_bolus():
     assert bolus == pytest.approx(0.001220703125)
     assert bolus < 0.01
 
+def test_custom_meal_generator_reaches_bolus_env():
+    def fake_meals(
+        body_weight,
+        rng,
+    ):
+        return [
+            (0.5, 25.0),
+        ]
+
+    env = BolusGlucoEnv(
+        patient="adult#001",
+        hours=1,
+        seed_pool=[0],
+        meal_generator=fake_meals,
+    )
+
+    _, info = env.reset(
+        seed=123
+    )
+
+    assert info["meals"] is not None
+
+    assert len(
+        info["meals"]
+    ) == 1
+
+    assert info["meals"][0][0] == pytest.approx(
+        0.5
+    )
+
+    assert info["meals"][0][1] == pytest.approx(
+        25.0
+    )
+
+
+def test_bolus_env_works_with_vecnormalize():
+    vec_env = DummyVecEnv(
+        [
+            lambda:
+            BolusGlucoEnv(
+                hours=1,
+                seed_pool=[0],
+            )
+        ]
+    )
+
+    vec_env = VecNormalize(
+        vec_env,
+        norm_obs=True,
+        norm_reward=True,
+    )
+
+    obs = vec_env.reset()
+
+    assert obs.shape == (
+        1,
+        24,
+    )
+
+    assert np.isfinite(
+        obs
+    ).all()
+
+    vec_env.close()
