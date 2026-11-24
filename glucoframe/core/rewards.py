@@ -22,6 +22,19 @@ def tir_reward(bg_last_hour):
 
     return -2.0
 
+def tir_v2_reward(bg_last_hour):
+    """Célérték 110 mg/dL; hipónál erősebb, hipernél enyhébb büntetés."""
+    bg = float(bg_last_hour[-1])
+
+    if bg < 70:
+        r = -5.0 - 0.25 * (70 - bg)
+    elif bg <= 180:
+        r = 5.0 - 0.03 * abs(bg - 110)
+    else:
+        r = -0.05 * (bg - 180)
+
+    return max(r, -15.0)
+
 
 def bump_reward(bg_last_hour):
     """Lehel Dénes-Fazakas et al. publikált Bump reward függvénye.
@@ -70,4 +83,5 @@ REWARDS = {
     "tir": tir_reward,
     "bump": bump_reward,
     "bump_hypo_pen": bump_hypo_pen,
+    "tir_v2": tir_v2_reward,
 }

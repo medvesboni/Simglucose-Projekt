@@ -4,7 +4,7 @@ import pytest
 from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
 from glucoframe.core.session import SimSession
-from glucoframe.core.rewards import (bump_reward, bump_hypo_pen, tir_reward)
+from glucoframe.core.rewards import (bump_reward, bump_hypo_pen, tir_reward, tir_v2_reward)
 
 pytest.importorskip("stable_baselines3")
 
@@ -223,3 +223,14 @@ def test_bolus_env_works_with_vecnormalize():
     ).all()
 
     vec_env.close()
+
+def test_tir_v2_reward():
+    assert tir_v2_reward([40.0]) == pytest.approx(-12.5)
+    assert tir_v2_reward([54.0]) == pytest.approx(-9.0)
+    assert tir_v2_reward([70.0]) == pytest.approx(3.8)
+    assert tir_v2_reward([110.0]) == pytest.approx(5.0)
+    assert tir_v2_reward([140.0]) == pytest.approx(4.1)
+    assert tir_v2_reward([180.0]) == pytest.approx(2.9)
+    assert tir_v2_reward([250.0]) == pytest.approx(-3.5)
+    assert tir_v2_reward([400.0]) == pytest.approx(-11.0)
+    assert tir_v2_reward([500.0]) == pytest.approx(-15.0)

@@ -346,6 +346,7 @@ def main():
         default="bump",
         choices=[
             "tir",
+            "tir_v2",
             "risk_diff",
             "bump",
             "bump_hypo_pen",
@@ -497,10 +498,13 @@ def main():
         n_steps=480,
         batch_size=64,
 
-        learning_rate=3e-4,
+        learning_rate=1e-4,
 
-        gamma=0.99,
+        gamma=0.995,
         gae_lambda=0.95,
+
+        ent_coef=0.0005,
+        
 
         policy_kwargs=(
             policy_kwargs
