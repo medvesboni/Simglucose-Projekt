@@ -11,7 +11,7 @@ dynamic = ["version", "dependencies"]
 
 [project.optional-dependencies]
 rl = ["stable-baselines3==2.9.0"]
-dl = ["keras==3.15.1", "torch==2.14.1"]
+dl = ["torch==2.14.1"]
 
 [tool.setuptools.packages.find]
 include = ["glucoframe*"]

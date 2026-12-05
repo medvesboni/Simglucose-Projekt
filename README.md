@@ -21,7 +21,7 @@ cd Simglucose-Projekt
 python -m venv .venv
 .venv\Scripts\activate            # Linux/macOS: source .venv/bin/activate
 pip install -e .                  # RL teammate: pip install -e .[rl]
-python -m pytest -q               # 31 passed, 2 skipped (all 38 with .[rl] and .[dl])
+python -m pytest -q               # 31 passed, 2 skipped (all 36 with .[rl] and .[dl])
 ```
 
 > **Do not `pip install stable-baselines3` (or torch) on its own.** It upgrades setuptools to 81+,
@@ -151,7 +151,7 @@ safety layer off, so the data shows what bad dosing does. CSV columns:
 Full guide: [docs/DL_GUIDE.md](docs/DL_GUIDE.md).
 
 The NN solution learns a glucose **predictor** from the CSV logs; the framework turns it into a
-policy. Install the extras with `pip install -e .[dl]` (Keras 3 + torch; never install them on their own).
+policy. Install the extra with `pip install -e .[dl]` (PyTorch; never install torch on its own).
 
 - **Same features in training and at run time.** `glucoframe.features` builds the feature rows
   `cgm, iob, cho, basal_mult, tod_sin, tod_cos` from a log (`feature_frame`, `windows_from_log`) and
@@ -169,11 +169,10 @@ policy. Install the extras with `pip install -e .[dl]` (Keras 3 + torch; never i
   Normalisation and output scaling are yours; the framework passes raw features.
 - **Stateful policies** may define `reset()` (called before every episode) and `observe(obs)` (called
   on steps where they do not decide), so history never leaks between patients and never has gaps.
-- **Keras models from the `feature/DL` layout** (`model.keras` + `config.json`):
+- **The DL solution** lives in `DL/` (PyTorch, see `DL/README.md`). Its trained model as a policy:
 
   ```bash
-  $env:DL_MODEL = "DL/saved_models/gru_s1"
-  python -m glucoframe.evaluate examples.dl_policy:policy --name dl --out results/dl.csv
+  python -m glucoframe.evaluate DL.policy:policy --name dl --out DL/output/framework_dl.csv
   ```
 
 ## REST API (LLM)

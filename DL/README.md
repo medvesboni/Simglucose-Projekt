@@ -20,9 +20,11 @@ Vércukor-előrejelzés 3 órára neurális hálóval, és erre épülő bázisi
 A repó gyökeréből, a .venv-ben:
 
 ```
-pip install -e .
-pip install torch scikit-learn ipykernel
+pip install -e .[dl]
+pip install scikit-learn ipykernel
 ```
+
+A torch-ot csak a `.[dl]` extrán keresztül szabad telepíteni, mert külön telepítve felhúzza a setuptools-t, és a simglucose nem indul el.
 
 ## Futtatás
 

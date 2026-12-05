@@ -2,7 +2,7 @@
 
 Minden döntésnél végigjósolja a jelölt bázisszorzókat (a horizonton végig tartva), és azt
 választja, amelyiknél a jósolt görbe a legjobban a 70-180 mg/dL sávban marad. A modell
-bármi lehet (Keras, PyTorch, numpy); a keretrendszer csak ezt a függvényt hívja:
+bármi lehet (PyTorch, numpy); a keretrendszer csak ezt a függvényt hívja:
 
     predict(past, future_basal_mult, obs) -> jósolt BG, mg/dL
         past               (n, history, len(FEATURES)) float32, NEM normalizált (lásd features.py)

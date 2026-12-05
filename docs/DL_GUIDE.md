@@ -4,7 +4,7 @@ This guide explains the part of glucoframe that connects the deep learning solut
 evaluation: what was added in version **0.1.2**, why, and how each piece works. It is written for the
 teammate building the DL solution, and for anyone reviewing the change.
 
-The DL code itself lives on the `feature/DL` branch. This framework part does not train anything; it
+The DL solution itself lives in `DL/` (PyTorch, see `DL/README.md`). This framework part does not train anything; it
 makes sure a trained model is fed exactly what it was trained on, and turns its predictions into
 insulin doses under the same rules as every other solution.
 
@@ -20,7 +20,7 @@ For the wider picture see [HOW_IT_WORKS.md](HOW_IT_WORKS.md) (magyarul: [HOGYAN_
 6. [`last_basal`: why the observation grew a key](#6-last_basal-why-the-observation-grew-a-key)
 7. [From prediction to dose: `PredictiveController`](#7-from-prediction-to-dose-predictivecontroller)
 8. [Stateful policies: `reset()` and `observe()`](#8-stateful-policies-reset-and-observe)
-9. [The Keras adapter for the `feature/DL` format](#9-the-keras-adapter-for-the-featuredl-format)
+9. [The PyTorch model in `DL/`](#9-the-pytorch-model-in-dl)
 10. [How it was tested](#10-how-it-was-tested)
 11. [Speed](#11-speed)
 12. [Pitfalls](#12-pitfalls)
@@ -46,10 +46,11 @@ idea of *model predictive control* (MPC), with a neural network as the model.
 | Feature rows and windows | `glucoframe/features.py` | builds the model's input from a log (training) and from live observations (dosing), identically |
 | `PredictiveController` | `glucoframe/predictive.py` | turns any `predict` function into a policy for the evaluator |
 | `reset()` / `observe()` hooks | `glucoframe/core/session.py`, `glucoframe/client.py` | lets a policy keep history safely across steps and days |
-| Keras adapter | `examples/keras_predictor.py` | loads a model saved by `feature/DL` and wraps it as `predict` |
-| Policy module | `examples/dl_policy.py` | the saved model as `module:policy` for `python -m glucoframe.evaluate` |
-| `dl` install extra | `pyproject.toml` | `pip install -e .[dl]`: Keras 3.15.1 and torch 2.14.1 |
-| Tests | `tests/test_dl.py`, `tests/test_dl_keras.py` | 11 new tests (3 run only with Keras installed) |
+| `dl` install extra | `pyproject.toml` | `pip install -e .[dl]`: torch 2.14.1 |
+| Tests | `tests/test_dl.py`, `tests/test_dl_torch.py` | 9 new tests (1 runs only with torch installed) |
+
+The DL solution is PyTorch only; the project has no Keras dependency. Its policy is `DL/policy.py`
+(see §9).
 
 Nothing existing was removed or renamed. RL code and the 24-number `GlucoEnv` observation are
 unaffected.
@@ -65,26 +66,23 @@ python -m pip install -e .[dl]
 python -m pytest -q
 ```
 
-**Expect:** `34 passed, 1 skipped` (the skipped tests need the RL extras). With both extras,
-`pip install -e .[rl,dl]`, all 38 pass.
+**Expect:** `32 passed, 1 skipped` (the skipped tests need the RL extras). With both extras,
+`pip install -e .[rl,dl]`, all 36 pass.
 
-- **Always install Keras and torch through `.[dl]`.** Installing them on their own can upgrade
-  setuptools past 80, and the simulator then fails with `No module named 'pkg_resources'`. Fix if it
-  happens: `python -m pip install "setuptools<81"`.
-- Keras 3 needs a backend. The adapter uses **torch** unless `KERAS_BACKEND` is already set. The
-  `feature/DL` code picks the first installed of tensorflow, torch, jax; with only `.[dl]` installed
-  that is torch as well, so training and evaluation agree.
+- **Always install torch through `.[dl]`.** Installing it on its own can upgrade setuptools past 80,
+  and the simulator then fails with `No module named 'pkg_resources'`. Fix if it happens:
+  `python -m pip install "setuptools<81"`.
 
 ## 4. The quick path: evaluate a trained model
 
-If you only want to score a model you trained with the `feature/DL` scripts:
+To score the trained model in `DL/output/` (exported by `DL/DL_Projekt.ipynb`), from the repository root:
 
 ```powershell
-$env:DL_MODEL = "DL/saved_models/gru_s1"      # folder with model.keras and config.json
-$env:DL_DECIDE_EVERY = "10"                   # optional: decide every 30 min instead of every 3
-python -m glucoframe.evaluate examples.dl_policy:policy --name dl --out results/dl.csv
-python -m glucoframe.evaluate examples.dl_policy:policy --name dl --no-safety --out results/dl_nosafety.csv
+python -m glucoframe.evaluate DL.policy:policy --name dl --out DL/output/framework_dl.csv
+python -m glucoframe.evaluate DL.policy:policy_no_safety --name dl --no-safety --out DL/output/framework_dl_no_safety.csv
 ```
+
+`DL/policy.py` decides every 10 steps by itself, so leave `--decision-every` at its default of 1.
 
 This runs the shared test set (adults 1–10 × seeds 100–102 × 24 h) and writes one row of clinical
 metrics per day. The rest of this guide explains what happens inside.
@@ -111,7 +109,7 @@ framework owns this mapping, and a test pins it down.
 | `tod_sin`, `tod_cos` | | time of day of `time` | time of day of `minute_of_day` |
 
 **Log row k and the observation after step k produce the same row.** This is the alignment rule.
-These are the same six features the `feature/DL` branch trains on (`PAST_FEATURES` in `DL/config.py`).
+These are the same six features the `DL/` model trains on (`pastFeatures` in `DL/output/model_config.json`).
 
 ### The functions
 
@@ -139,8 +137,7 @@ Only full windows are produced: the first one ends at row 19, after one hour. Li
 `FeatureHistory.window()` after step k equals the log window ending at row k from step 19 on. In the
 first hour the live window is left-padded with its oldest row, the same way `cgm_history` is.
 
-The `feature/DL` branch has its own windowing code (`DL/data_pipeline/windowing.py`), and it does not
-have to switch to these functions. It was checked against them instead (§10).
+The `DL/` notebook has its own windowing code and does not have to switch to these functions.
 
 ## 6. `last_basal`: why the observation grew a key
 
@@ -183,7 +180,7 @@ def predict(past, future_basal_mult, obs):
 
 The framework passes raw features and expects absolute mg/dL back. Normalisation, the model's target
 encoding and scaling stay inside `predict`, because only the model's owner knows how it was trained.
-The model can be Keras, PyTorch or plain numpy.
+The model can be PyTorch or plain numpy.
 
 ### What happens at each decision
 
@@ -237,34 +234,32 @@ path) calls `reset()` but has no `decision_every`, so it does not need `observe(
 The two decision intervals combine: `--decision-every 10` with `decide_every=1` decides every 10
 steps, as does `--decision-every 1` with `decide_every=10`. Use one of them, not both.
 
-## 9. The Keras adapter for the `feature/DL` format
+## 9. The PyTorch model in `DL/`
 
-`examples/keras_predictor.py` reads what `DL/training/trainer.py` saves:
+`DL/DL_Projekt.ipynb` trains `TrajectoryNet` (`DL/trajectory_net.py`) and exports:
 
 ```
-DL/saved_models/<run>/model.keras    inputs "past" (n, 20, 6), "future" (n, 60, 1), optional "static" (n, 1)
-DL/saved_models/<run>/config.json    past_features, norm_stats, history, horizon, target_scale_mgdl, use_static
+DL/output/model.pt             state dict of the chosen model
+DL/output/model_config.json    encoder, features, normalisation, target scale, cost settings
 ```
+
+`DL/policy.py` loads both and is the entry point for the evaluator (§4). It still runs its own MPC
+loop (decides every 10 steps, quadratic cost around a target BG, candidates up to 3×). Moving it onto
+`PredictiveController` only needs a `predict` wrapper around the model:
 
 ```python
-from examples.keras_predictor import load_keras_predictor
+def predict(past, future_basal_mult, obs):
+    normalized = ...   # cgm, iob, cho with the saved training mean and std
+    static = ...       # basal_ss × basalSsScale, one row per candidate
+    with torch.no_grad():
+        delta = model(torch.from_numpy(normalized), torch.from_numpy(future_basal_mult), static).numpy()
+    return delta * config["targetScale"] + past[:, -1, 0][:, None]
 
-predict, config = load_keras_predictor("DL/saved_models/gru_s1")
-policy = PredictiveController(predict, horizon=config["horizon"], history=config["history"])
+policy = PredictiveController(predict, candidates=(0, 0.5, 1, 1.5, 2, 3), decide_every=10, cost=own_cost)
 ```
 
-Inside `predict` it:
-
-1. selects the columns named in `past_features`, in that order (all must be in `FEATURES`);
-2. normalises the features listed in `norm_stats` with the saved training mean and standard deviation;
-3. adds `future` as `(n, horizon, 1)`, and `static = basal_ss × 100` if the model uses it;
-4. runs the model and converts its output, `(BG − CGM_now) / target_scale_mgdl`, back to mg/dL.
-
-If the save format on `feature/DL` changes, this file is the only one to update. The static scale of
-100 is copied from `DL/config.py` (`BASAL_SS_SCALE`) because `config.json` does not store it.
-
-`examples/dl_policy.py` builds the policy from the `DL_MODEL` folder (default
-`DL/saved_models/gru_s1`) and `DL_DECIDE_EVERY` (default 1), for use with the evaluator CLI (§4).
+Pass the solution's own `cost` and `candidates`. With the default `band_cost` the controller is a
+different policy from the one the DL results were measured with.
 
 ## 10. How it was tested
 
@@ -280,53 +275,28 @@ If the save format on `feature/DL` changes, this file is the only one to update.
 | `test_controller_picks_the_candidate_that_stays_in_range` | with a toy model: 1× when in range, 2× when heading high, 0× when heading low |
 | `test_controller_validates_input_and_output` | out-of-range candidates, wrong shape and NaN predictions are rejected |
 | `test_controller_runs_in_the_common_evaluator` | a full evaluator run with `decide_every=5` |
-| `test_saved_keras_model_runs_through_the_framework` (×2) | a Keras model saved in the `feature/DL` format, with and without the static input, runs through the evaluator |
-| `test_adapter_normalizes_and_rescales` | the adapter's normalisation and rescaling match a hand calculation |
-
-### Against the real `feature/DL` code
-
-The teammate's branch was checked out separately and its own scripts were run unchanged:
-`generate_data.py --days 4` (40 days), `prepare_data.py`, `train.py --model gru --epochs 3`.
-
-- **Their training windows versus the framework's live features.** One of their training days was
-  replayed in the framework with the same basal sequence, the live windows were normalised with
-  their saved statistics, and compared with their saved `train.npz` windows. 134 windows, largest
-  difference 4.6e-7, which is float32 rounding.
-- **Their model through the evaluator CLI.** The trained GRU ran on the full test set via
-  `examples.dl_policy:policy` with `DL_DECIDE_EVERY=10`: 30 days in 7.8 minutes, TIR 91.3%,
-  TBR<70 1.12%, TBR<54 0%, TAR>180 7.58%. The baseline is TIR 94.1%, TBR<70 0.31%.
-
-That GRU had 3 epochs on 20 training days and its own validation showed it had not learned the basal
-effect yet. The numbers prove the pipeline works end to end, not that the approach works.
+| `test_torch_predictor_runs_through_the_framework` | a small PyTorch model wrapped as `predict` runs through the controller and the evaluator |
 
 ## 11. Speed
 
-Measured on one 24-hour day with the 3-epoch GRU, 5 candidates per decision, laptop CPU:
-
-| Decision interval | One day | Full test set (30 days) |
-|---|---|---|
-| every step (3 min) | 35 s | ~17 min |
-| every 10 steps (30 min) | 19 s | 7.8 min (measured) |
-
-The simulator alone takes about 9 s per day; the rest is the model. Each decision is one batched
-`predict` call, so fewer, larger calls are faster than calling the model once per candidate.
+The simulator alone takes about 9 s per simulated day on a laptop CPU; the model adds one batched
+`predict` call per decision. Deciding every 10 steps (30 min) instead of every step cuts the model's
+share by ten. One batched call for all candidates is faster than calling the model once per candidate.
 
 ## 12. Pitfalls
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `No module named 'pkg_resources'` | Keras or torch installed on their own | `python -m pip install "setuptools<81"` |
+| `No module named 'pkg_resources'` | torch installed on its own | `python -m pip install "setuptools<81"` |
 | `ValueError: A predict alakja ...` | `predict` returned the wrong shape | return `(n, horizon)`, one row per candidate |
 | `ValueError: A predict nem véges értéket adott` | the model produced NaN or infinity | check the input normalisation |
-| `ValueError: A keretrendszer nem ad ilyen jellemzőt` | `config.json` lists a feature the framework does not build | use features from `FEATURES`, or ask Boni to add one |
 | The policy always returns 1× | every candidate costs 0 (all predicted curves in range), so the tie rule picks 1× | expected when nothing needs correcting; check `last_prediction` |
-| The policy ignores the basal plan | the model learned to ignore the `future` input, so all candidates predict the same curve | their own "basal effect" metric catches this; such a model cannot dose |
+| The policy ignores the basal plan | the model learned to ignore the `future` input, so all candidates predict the same curve | the basal-effect check in `DL/DL_Projekt.ipynb` catches this; such a model cannot dose |
 | Good prediction RMSE, poor TIR | low error does not guarantee the model ranks the candidates correctly | look at the basal-effect sign, not only RMSE |
-| Results differ from validation | Keras backend differs between training and evaluation | set `KERAS_BACKEND` the same in both |
 
 ## 13. Rules
 
-- **Never train or tune on seeds 100–102.** The `feature/DL` generator already refuses them.
+- **Never train or tune on seeds 100–102.** `DL/generate_data.py` uses seeds from 1000 up.
 - **Report results with and without the safety layer** (`--no-safety`), and say which is which.
 - **Use only features available at run time.** Bolus is not in the observation, and true blood
   glucose (`bg`) is the target, never an input.
@@ -338,17 +308,15 @@ The simulator alone takes about 9 s per day; the rest is the model. Each decisio
 
 ```powershell
 python -m pip install -e .[dl]
-python -m pytest -q                                          # 34 passed, 1 skipped
+python -m pytest -q                                          # 32 passed, 1 skipped
 
-$env:DL_MODEL = "DL/saved_models/gru_s1"
-python -m glucoframe.evaluate examples.dl_policy:policy --name dl --out results/dl.csv
-python -m glucoframe.evaluate examples.dl_policy:policy --name dl --no-safety --out results/dl_nosafety.csv
+python -m glucoframe.evaluate DL.policy:policy --name dl --out DL/output/framework_dl.csv
+python -m glucoframe.evaluate DL.policy:policy_no_safety --name dl --no-safety --out DL/output/framework_dl_no_safety.csv
 ```
 
 ```python
 from glucoframe.features import FEATURES, FeatureHistory, feature_frame, windows_from_log
 from glucoframe.predictive import PredictiveController, band_cost
-from examples.keras_predictor import load_keras_predictor
 ```
 
 | Fact | Value |
