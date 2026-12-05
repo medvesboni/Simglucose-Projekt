@@ -149,7 +149,7 @@ three times `basal_ss`, and the safety cap sits at five times.
 
 ## 6. What a controller sees and returns
 
-After every step the controller receives an **observation**, a dict with five keys:
+After every step the controller receives an **observation**, a dict with six keys:
 
 | Key | Unit | Meaning |
 |---|---|---|
@@ -158,6 +158,7 @@ After every step the controller receives an **observation**, a dict with five ke
 | `cho` | g | carbs eaten during the last step; non-zero means a meal is in progress |
 | `minute_of_day` | 0–1439 | the simulated clock |
 | `basal_ss` | U/min | this patient's steady-state basal |
+| `last_basal` | U/min | basal actually delivered in the last step, after the safety layer |
 
 It returns **one float: basal in U/min**. That is the whole contract:
 
@@ -377,7 +378,7 @@ python try_it.py
 **Expect:**
 
 ```
-observation keys: ['basal_ss', 'cgm_history', 'cho', 'iob', 'minute_of_day']
+observation keys: ['basal_ss', 'cgm_history', 'cho', 'iob', 'last_basal', 'minute_of_day']
 iob at start: 2.5 | basal_ss: 0.0211
 steps: 480 | terminated: False | truncated: True
 {'TIR': 96.9, 'TBR70': 0.0, 'TBR54': 0.0, 'TAR180': 3.1, 'TAR250': 0.0, 'mean_bg': 132.3, 'CV': 17.0, 'LBGI': 0.4, 'HBGI': 2.2, 'RI': 2.6}
