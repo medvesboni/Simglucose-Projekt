@@ -1,10 +1,3 @@
-# Generált adatok és modellek: bárki újragenerálja a szkriptekkel, ne kerüljenek gitbe
 data/raw/
-data/processed/
-data/report_*.md
-saved_models/
-
-# A repó gyökér .gitignore-ja minden "models/" és "results/" mappát kizár (az RL miatt).
-# Itt visszaengedjük: a DL/models a modellek KÓDJA, a DL/results kis json eredményfájlok.
-!models/
-!results/
+data/_transfer_raw.zip
+.ipynb_checkpoints/

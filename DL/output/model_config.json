@@ -1,0 +1,34 @@
+{
+  "name": "GRU + basal_ss",
+  "encoder": "gru",
+  "historySteps": 20,
+  "pastFeatureCount": 6,
+  "horizonSteps": 60,
+  "useStatic": true,
+  "pastFeatures": [
+    "cgm",
+    "iob",
+    "cho",
+    "basal_mult",
+    "tod_sin",
+    "tod_cos"
+  ],
+  "normalization": {
+    "cgm": {
+      "mean": 133.2607703848429,
+      "std": 39.815647306642994
+    },
+    "iob": {
+      "mean": 4.7705308576363175,
+      "std": 3.5269849284762977
+    },
+    "cho": {
+      "mean": 0.40825760439580067,
+      "std": 5.242840655982639
+    }
+  },
+  "targetScale": 50.0,
+  "basalSsScale": 100.0,
+  "targetBg": 120.0,
+  "lowSideWeight": 5.0
+}
